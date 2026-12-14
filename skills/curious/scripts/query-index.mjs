@@ -110,6 +110,34 @@ function findScriptRefs(scripts, needle, limit)
     return sliceResult(hits, limit);
 }
 
+function splitShaderAssets(assets, limit)
+{
+    const materials = [];
+    const otherReferences = [];
+    for (const asset of assets)
+    {
+        const isMaterial = path.extname(asset).toLowerCase() === '.mat';
+        if (isMaterial)
+        {
+            materials.push(asset);
+        }
+        else
+        {
+            otherReferences.push(asset);
+        }
+    }
+    const entry = {
+        materialsCount: materials.length,
+        materials: materials.slice(0, limit),
+    };
+    if (otherReferences.length > 0)
+    {
+        entry.otherReferencesCount = otherReferences.length;
+        entry.otherReferences = otherReferences.slice(0, limit);
+    }
+    return entry;
+}
+
 function findShaders(index, needle, limit)
 {
     const hits = [];
@@ -123,17 +151,16 @@ function findShaders(index, needle, limit)
         {
             continue;
         }
-        const materials = index.shaders?.[shaderPath] || [];
+        const assets = index.shaders?.[shaderPath] || [];
         hits.push({
             name: shaderName,
             path: shaderPath,
-            materialsCount: materials.length,
-            materials: materials.slice(0, limit),
+            ...splitShaderAssets(assets, limit),
         });
     }
 
     // Include Shader Graph assets and unnamed shaders that only appear in index.shaders.
-    for (const [shaderPath, materials] of Object.entries(index.shaders || {}))
+    for (const [shaderPath, assets] of Object.entries(index.shaders || {}))
     {
         if (seenPaths.has(shaderPath) || !matches(shaderPath, needle))
         {
@@ -142,8 +169,7 @@ function findShaders(index, needle, limit)
         hits.push({
             name: path.basename(shaderPath),
             path: shaderPath,
-            materialsCount: materials.length,
-            materials: materials.slice(0, limit),
+            ...splitShaderAssets(assets, limit),
         });
     }
     return sliceResult(hits, limit);

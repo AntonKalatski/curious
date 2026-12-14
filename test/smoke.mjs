@@ -7,9 +7,12 @@ import path from 'node:path';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { inside, hideFromGit } from '../skills/curious/scripts/lib.mjs';
+import { inside, hideFromGit, fileHash } from '../skills/curious/scripts/lib.mjs';
 import { editorCommand } from '../skills/curious/scripts/editor.mjs';
 import { validateProject } from '../skills/curious/scripts/validate.mjs';
+import { scan } from '../skills/curious/scripts/scan-assets.mjs';
+import { queryIndex } from '../skills/curious/scripts/query-index.mjs';
+import { exportMap } from '../skills/curious/scripts/export.mjs';
 import { createServer } from '../skills/curious/scripts/serve.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -146,9 +149,186 @@ function testValidatorStrictness()
         // 5. Wrong type (steps as object) must not throw and must report an error.
         const badType = checkWith({ steps: { invalid: true } });
         assert.ok(badType.errors.some(error => error.msg.includes('steps must be a list')));
+
+        // R1. Uncovered executable line inside explicit codeRange produces a coverage warning.
+        const uncovered = checkWith({ codeRange: [3, 6], steps: [{ text: 'Header only', line: 3, code: 'public void Tick(bool enabled)' }] });
+        assert.ok(uncovered.warnings.some(warning => warning.msg.includes('5')));
+
+        // R2a. Null or duplicate state entries must fail validation.
+        const badState = checkWith({ view: 'states', states: [null], steps: undefined });
+        assert.ok(badState.errors.length > 0, 'states: [null] must fail validation');
+
+        // R2b. Ref/stack cycle must fail validation.
+        const alphaDir = path.join(fixture, '.curious', 'alpha');
+        const betaDir = path.join(fixture, '.curious', 'beta');
+        fs.mkdirSync(path.join(alphaDir, 'part'), { recursive: true });
+        fs.mkdirSync(path.join(betaDir, 'part'), { recursive: true });
+        fs.writeFileSync(path.join(alphaDir, 'node.json'), JSON.stringify({
+            id: 'alpha', name: 'Alpha', role: 'A', summary: 'A', kind: 'code', level: 1, view: 'stack', children: ['part'],
+        }));
+        fs.writeFileSync(path.join(alphaDir, 'part', 'node.json'), JSON.stringify({
+            id: 'part', name: 'To Beta', ref: 'beta',
+        }));
+        fs.writeFileSync(path.join(betaDir, 'node.json'), JSON.stringify({
+            id: 'beta', name: 'Beta', role: 'B', summary: 'B', kind: 'code', level: 1, view: 'stack', children: ['part'],
+        }));
+        fs.writeFileSync(path.join(betaDir, 'part', 'node.json'), JSON.stringify({
+            id: 'part', name: 'To Alpha', ref: 'alpha',
+        }));
+        const cycleCheck = checkWith({});
+        assert.ok(cycleCheck.errors.some(error => error.msg.includes('reference cycle')));
     }
     finally
     {
+        fs.rmSync(fixture, { recursive: true, force: true });
+    }
+}
+
+function testPackageVersionMaterialsAndBom()
+{
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'curious-unity-'));
+    try
+    {
+        fs.mkdirSync(path.join(fixture, 'Assets', 'Shaders'), { recursive: true });
+        fs.mkdirSync(path.join(fixture, 'Packages'), { recursive: true });
+        fs.mkdirSync(path.join(fixture, 'Library', 'PackageCache', 'com.demo@1.0.0'), { recursive: true });
+        fs.mkdirSync(path.join(fixture, 'Library', 'PackageCache', 'com.demo@2.0.0'), { recursive: true });
+        fs.mkdirSync(path.join(fixture, 'Library', 'PackageCache', 'com.oldonly@1.0.0'), { recursive: true });
+
+        // R3: Two versions in cache; lockfile specifies 2.0.0 -> must pick 2.0.0, and null when only 1.0.0 exists.
+        fs.writeFileSync(path.join(fixture, 'Packages', 'manifest.json'), JSON.stringify({
+            dependencies: { 'com.demo': '2.0.0', 'com.oldonly': '2.0.0' },
+        }));
+        fs.writeFileSync(path.join(fixture, 'Packages', 'packages-lock.json'), JSON.stringify({
+            dependencies: {
+                'com.demo': { version: '2.0.0', source: 'registry' },
+                'com.oldonly': { version: '2.0.0', source: 'registry' },
+            },
+        }));
+        fs.writeFileSync(path.join(fixture, 'Library', 'PackageCache', 'com.demo@1.0.0', 'package.json'),
+            JSON.stringify({ name: 'com.demo', version: '1.0.0' }));
+        fs.writeFileSync(path.join(fixture, 'Library', 'PackageCache', 'com.demo@2.0.0', 'package.json'),
+            JSON.stringify({ name: 'com.demo', version: '2.0.0' }));
+        fs.writeFileSync(path.join(fixture, 'Library', 'PackageCache', 'com.oldonly@1.0.0', 'package.json'),
+            JSON.stringify({ name: 'com.oldonly', version: '1.0.0' }));
+
+        // R9: UTF-8 BOM in .asmdef must not break scanning.
+        fs.writeFileSync(path.join(fixture, 'Assets', 'Game.asmdef'), '\uFEFF{"name":"Game"}');
+
+        // R8: Shader referenced by both a material and a prefab -> materialsCount must be 1, not 2.
+        const guid = '22222222222222222222222222222222';
+        fs.writeFileSync(path.join(fixture, 'Assets', 'Shaders', 'Fx.shader'), 'Shader "Custom/Fx" {}');
+        fs.writeFileSync(path.join(fixture, 'Assets', 'Shaders', 'Fx.shader.meta'), `guid: ${guid}\n`);
+        fs.writeFileSync(path.join(fixture, 'Assets', 'Shaders', 'Fx.mat'), `guid: ${guid}\n`);
+        fs.writeFileSync(path.join(fixture, 'Assets', 'Shaders', 'Game.prefab'), `guid: ${guid}\n`);
+
+        const index = scan(fixture);
+        const demoPkg = index.packages.find(pkg => pkg.name === 'com.demo');
+        const oldPkg = index.packages.find(pkg => pkg.name === 'com.oldonly');
+        assert.equal(demoPkg.source, 'Library/PackageCache/com.demo@2.0.0');
+        assert.equal(oldPkg.source, null);
+        assert.equal(index.assemblies.length, 1);
+        assert.equal(index.assemblies[0].name, 'Game');
+
+        const queried = queryIndex(index, { shaderQuery: 'Fx' });
+        assert.equal(queried.shaders.items[0].materialsCount, 1);
+        assert.deepEqual(queried.shaders.items[0].materials, ['Assets/Shaders/Fx.mat']);
+        assert.equal(queried.shaders.items[0].otherReferencesCount, 1);
+    }
+    finally
+    {
+        fs.rmSync(fixture, { recursive: true, force: true });
+    }
+}
+
+async function testStalenessHashesPaginationAndExport()
+{
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'curious-r456-'));
+    const server = createServer(fixture);
+    try
+    {
+        // R5: 450-line file must paginate cleanly beyond 400 lines.
+        const bigLines = Array.from({ length: 450 }, (unused, index) => `Call${index + 1}();`);
+        fs.writeFileSync(path.join(fixture, 'Big.cs'), `${bigLines.join('\n')}\n`);
+
+        // R4: Untracked file + hashed working-tree edits.
+        const newFile = path.join(fixture, 'New.cs');
+        fs.writeFileSync(newFile, 'public class New { public int Speed; }\n');
+        const trackedFile = path.join(fixture, 'Tracked.cs');
+        fs.writeFileSync(trackedFile, 'public class Tracked { int Version = 1; }\n');
+
+        execFileSync('git', ['init', '-b', 'main'], { cwd: fixture, stdio: 'ignore' });
+        execFileSync('git', ['config', 'user.email', 'test@example.com'], { cwd: fixture, stdio: 'ignore' });
+        execFileSync('git', ['config', 'user.name', 'Test'], { cwd: fixture, stdio: 'ignore' });
+        execFileSync('git', ['add', 'Tracked.cs', 'Big.cs'], { cwd: fixture, stdio: 'ignore' });
+        execFileSync('git', ['commit', '-m', 'init'], { cwd: fixture, stdio: 'ignore' });
+        const commit = execFileSync('git', ['rev-parse', 'HEAD'], { cwd: fixture, encoding: 'utf8' }).trim();
+
+        // Modify Tracked.cs BEFORE scanning and record its hash at scan time.
+        fs.writeFileSync(trackedFile, 'public class Tracked { int Version = 2; }\n');
+        const dirtyHash = fileHash(trackedFile);
+
+        const newMap = path.join(fixture, '.curious', 'new-node');
+        const dirtyMap = path.join(fixture, '.curious', 'dirty-node');
+        const partsMap = path.join(fixture, '.curious', 'parts-map');
+        fs.mkdirSync(newMap, { recursive: true });
+        fs.mkdirSync(dirtyMap, { recursive: true });
+        fs.mkdirSync(path.join(partsMap, 'left'), { recursive: true });
+        fs.mkdirSync(path.join(partsMap, 'right'), { recursive: true });
+
+        fs.writeFileSync(path.join(newMap, 'node.json'), JSON.stringify({
+            id: 'new-node', name: 'New', role: 'Untracked', summary: 'Untracked',
+            kind: 'code', level: 1, path: 'New.cs', line: 1, commit, scannedAt: '2026-12-14',
+        }));
+        fs.writeFileSync(path.join(dirtyMap, 'node.json'), JSON.stringify({
+            id: 'dirty-node', name: 'Tracked', role: 'Hashed', summary: 'Hashed',
+            kind: 'code', level: 1, path: 'Tracked.cs', line: 1, commit,
+            hashes: { 'Tracked.cs': dirtyHash }, scannedAt: '2026-12-14',
+        }));
+
+        // R6: parts map with links for Markdown export verification.
+        fs.writeFileSync(path.join(partsMap, 'node.json'), JSON.stringify({
+            id: 'parts-map', name: 'Parts', role: 'System', summary: 'Two parts',
+            kind: 'code', level: 1, view: 'parts', children: ['left', 'right'],
+            links: [{ from: 'left', to: 'right', label: 'reads total' }], scannedAt: '2026-12-14',
+        }));
+        fs.writeFileSync(path.join(partsMap, 'left', 'node.json'), JSON.stringify({
+            id: 'left', name: 'Left', role: 'Consumer', summary: 'Left', kind: 'code', level: 1, scannedAt: '2026-12-14',
+        }));
+        fs.writeFileSync(path.join(partsMap, 'right', 'node.json'), JSON.stringify({
+            id: 'right', name: 'Right', role: 'Provider', summary: 'Right', kind: 'code', level: 1, scannedAt: '2026-12-14',
+        }));
+
+        const exportedParts = exportMap(fixture, 'parts-map');
+        assert.match(exportedParts, /`left` → `right`: reads total/);
+
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+        const { port } = server.address();
+
+        // R5 pagination check.
+        const page1 = JSON.parse((await httpGet(`http://127.0.0.1:${port}/api/source?p=Big.cs&from=1&to=450`)).body);
+        assert.equal(page1.lines.length, 400);
+        assert.equal(page1.hasMore, true);
+        assert.equal(page1.nextFrom, 401);
+        const page2 = JSON.parse((await httpGet(`http://127.0.0.1:${port}/api/source?p=Big.cs&from=401&to=450`)).body);
+        assert.equal(page2.lines.length, 50);
+        assert.equal(page2.hasMore, false);
+        assert.equal(page2.lines[49], 'Call450();');
+
+        // R4: Untracked New.cs is stale; freshly hashed dirty-node is NOT stale.
+        fs.writeFileSync(newFile, 'public class New { public int Food; }\n');
+        const stale1 = JSON.parse((await httpGet(`http://127.0.0.1:${port}/api/stale`)).body);
+        assert.ok(stale1.includes('new-node'), 'modified untracked file must be flagged stale');
+        assert.equal(stale1.includes('dirty-node'), false, 'matching hash must not be flagged stale');
+
+        // Reverting Tracked.cs back to HEAD diverges from scan-time hash -> dirty-node becomes stale.
+        fs.writeFileSync(trackedFile, 'public class Tracked { int Version = 1; }\n');
+        const stale2 = JSON.parse((await httpGet(`http://127.0.0.1:${port}/api/stale`)).body);
+        assert.ok(stale2.includes('dirty-node'), 'reverting hashed file to HEAD must flag stale');
+    }
+    finally
+    {
+        server.close();
         fs.rmSync(fixture, { recursive: true, force: true });
     }
 }
@@ -317,7 +497,18 @@ function testDemoExampleMap()
     const demoRoot = path.join(REPO, 'examples', 'crafting-demo');
     const result = validateProject(demoRoot);
     assert.deepEqual(result.errors, [], 'examples/crafting-demo must validate with zero errors');
+    assert.deepEqual(result.warnings, [], 'examples/crafting-demo must have zero coverage warnings');
     assert.ok(result.index.length >= 1);
+
+    const demoNode = JSON.parse(fs.readFileSync(path.join(demoRoot, '.curious', 'crafting', 'node.json'), 'utf8'));
+    const stepLines = demoNode.steps.map(step => step.line);
+    assert.deepEqual(stepLines, [9, 10, 11, 12, 13, 14], 'demo must cover all executable lines 9-14');
+    const audioStep = demoNode.steps.find(step => step.line === 13);
+    assert.equal(audioStep.code, '_audio.PlaySuccess();');
+
+    // R6: Markdown export of demo must include calledBy entry point.
+    const exported = exportMap(demoRoot, 'crafting');
+    assert.match(exported, /CraftingScreen\.OnCraftClick/);
 }
 
 async function main()
@@ -325,8 +516,10 @@ async function main()
     testPathContainment();
     testWindowsEditorCommands();
     testValidatorStrictness();
+    testPackageVersionMaterialsAndBom();
     testDemoExampleMap();
     await testScannerQueryWatchAndStale();
+    await testStalenessHashesPaginationAndExport();
     testInstallerManagedCopy();
     console.log('smoke tests passed');
 }

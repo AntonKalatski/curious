@@ -23,6 +23,7 @@ class MapValidator
         this.root = root;               // project root
         this.dir = dir;                 // the .curious folder
         this.errors = [];               // { p: node path, msg: what is wrong }
+        this.warnings = [];             // { p: node path, msg: non-fatal coverage or quality hint }
         this.index = [];                // one short entry per node
         this.linesByFile = new Map();   // source files already read
     }
@@ -30,6 +31,11 @@ class MapValidator
     error(nodePath, message)
     {
         this.errors.push({ p: nodePath, msg: message });
+    }
+
+    warn(nodePath, message)
+    {
+        this.warnings.push({ p: nodePath, msg: message });
     }
 
     /** Records an error unless the condition holds. */
@@ -223,6 +229,70 @@ class MapValidator
             this.expect(node.why, nodePath, 'level 3: missing field: why');
             this.expect(hasItems(node.breaksIf), nodePath, 'level 3: missing field: breaksIf');
         }
+
+        this.checkStepCoverage(nodePath, node, steps);
+    }
+
+    /** Warns when a level 3 flow with explicit codeRange omits executable lines from its steps. */
+    checkStepCoverage(nodePath, node, steps)
+    {
+        const isDeepFlow = node.level === 3 && node.view === 'flow';
+        const hasRange = Array.isArray(node.codeRange) && node.codeRange.length === 2;
+        if (!isDeepFlow || !hasRange || !node.path)
+        {
+            return;
+        }
+
+        const lines = this.linesOf(node.path);
+        if (!lines)
+        {
+            return;
+        }
+
+        const [from, to] = node.codeRange;
+        const isValidRange = Number.isInteger(from) && Number.isInteger(to);
+        if (!isValidRange || from < 1 || to > lines.length)
+        {
+            return;
+        }
+
+        const covered = new Set();
+        for (const step of steps)
+        {
+            const isOwnFile = !step.path || step.path === node.path;
+            if (isOwnFile && Number.isInteger(step.line))
+            {
+                covered.add(step.line);
+            }
+        }
+        for (const ignored of this.readList(nodePath, 'ignoredLines', node.ignoredLines))
+        {
+            if (Number.isInteger(ignored))
+            {
+                covered.add(ignored);
+            }
+        }
+
+        const missing = [];
+        for (let lineNumber = from; lineNumber <= to; lineNumber++)
+        {
+            if (lineNumber === node.line || covered.has(lineNumber))
+            {
+                continue;
+            }
+            const trimmed = lines[lineNumber - 1].trim();
+            const isBoilerplate = trimmed === '' || /^[{}()[\];]+$/.test(trimmed);
+            const isComment = trimmed.startsWith('//') || trimmed.startsWith('/*') || trimmed.startsWith('*');
+            if (!isBoilerplate && !isComment)
+            {
+                missing.push(lineNumber);
+            }
+        }
+
+        if (missing.length > 0)
+        {
+            this.warn(nodePath, `uncovered lines in codeRange [${from}, ${to}]: ${missing.join(', ')}`);
+        }
     }
 
     checkLinks(nodePath, node, children)
@@ -279,7 +349,26 @@ class MapValidator
     checkTransitions(nodePath, node)
     {
         const states = this.readList(nodePath, 'states', node.states);
-        const stateNames = new Set(states.filter(state => state && typeof state === 'object').map(state => state.name));
+        const stateNames = new Set();
+        states.forEach((state, index) =>
+        {
+            const label = `state ${index + 1}`;
+            const isObject = Boolean(state) && typeof state === 'object';
+            const isTextName = isObject && typeof state.name === 'string';
+            const hasName = isTextName && state.name.trim() !== '';
+            if (!hasName)
+            {
+                this.error(nodePath, `${label}: must be an object with a non-empty name`);
+                return;
+            }
+            if (stateNames.has(state.name))
+            {
+                this.error(nodePath, `${label}: duplicate state name "${state.name}"`);
+                return;
+            }
+            stateNames.add(state.name);
+        });
+
         for (const transition of this.readList(nodePath, 'transitions', node.transitions))
         {
             if (!transition || typeof transition !== 'object')
@@ -288,7 +377,11 @@ class MapValidator
                 continue;
             }
             const label = `transition ${transition.from} -> ${transition.to}`;
-            const statesExist = stateNames.has(transition.from) && stateNames.has(transition.to);
+            const hasEndpoints = typeof transition.from === 'string' && typeof transition.to === 'string';
+            const hasTrigger = typeof transition.on === 'string' && transition.on.trim() !== '';
+            this.expect(hasTrigger, nodePath, `${label}: missing field: on`);
+            const hasKnownStates = stateNames.has(transition.from) && stateNames.has(transition.to);
+            const statesExist = hasEndpoints && hasKnownStates;
             this.expect(statesExist, nodePath, `${label}: no such state in states`);
             this.checkLocation(nodePath, label, transition.path, transition.line);
         }
@@ -369,6 +462,12 @@ class MapValidator
         }
 
         const files = this.collectFiles(node);
+        const isHashObject = typeof node.hashes === 'object' && !Array.isArray(node.hashes);
+        const hasValidHashes = Boolean(node.hashes) && isHashObject;
+        if (node.hashes != null && !hasValidHashes)
+        {
+            this.error(nodePath, 'hashes must be an object mapping file paths to sha256 digests');
+        }
         this.index.push({
             p: nodePath,
             id: node.id,
@@ -383,6 +482,7 @@ class MapValidator
             path: node.path,
             line: node.line,
             files: files.length > 0 ? files : undefined,
+            hashes: hasValidHashes ? node.hashes : undefined,
             commit: node.commit,
             scannedAt: node.scannedAt,
             ref: node.ref,
@@ -408,6 +508,55 @@ class MapValidator
         }
     }
 
+    /** Detects ref/stack expansion cycles while allowing shared DAG nodes in independent branches. */
+    checkCycles()
+    {
+        const byPath = new Map(this.index.map(entry => [entry.p, entry]));
+        const reported = new Set();
+        const validator = this;
+
+        function walkStack(currentPath, trail)
+        {
+            const entry = byPath.get(currentPath);
+            if (!entry)
+            {
+                return;
+            }
+            const resolvedPath = entry.ref || currentPath;
+            if (trail.includes(resolvedPath))
+            {
+                const cycleStart = trail.indexOf(resolvedPath);
+                const cycle = [...trail.slice(cycleStart), resolvedPath].join(' -> ');
+                if (!reported.has(cycle))
+                {
+                    reported.add(cycle);
+                    validator.error(currentPath, `reference cycle: ${cycle}`);
+                }
+                return;
+            }
+
+            const target = byPath.get(resolvedPath);
+            if (!target || target.view !== 'stack')
+            {
+                return;
+            }
+
+            const nextTrail = [...trail, resolvedPath];
+            for (const childId of target.children || [])
+            {
+                walkStack(`${resolvedPath}/${childId}`, nextTrail);
+            }
+        }
+
+        for (const entry of this.index)
+        {
+            if (entry.view === 'stack')
+            {
+                walkStack(entry.p, []);
+            }
+        }
+    }
+
     /** A map is a folder of .curious that holds a node.json. */
     run()
     {
@@ -424,15 +573,16 @@ class MapValidator
                 this.visit(entry.name);
             }
         }
+        this.checkCycles();
     }
 }
 
-/** Returns { errors: [{ p, msg }], index: [one entry per node] }. */
+/** Returns { errors: [{ p, msg }], warnings: [{ p, msg }], index: [one entry per node] }. */
 export function validateProject(root, dir = curiousDir(root))
 {
     const validator = new MapValidator(path.resolve(root), dir);
     validator.run();
-    return { errors: validator.errors, index: validator.index };
+    return { errors: validator.errors, warnings: validator.warnings, index: validator.index };
 }
 
 function main()
@@ -444,9 +594,13 @@ function main()
         process.exit(1);
     }
 
-    const { errors, index } = validateProject(root);
+    const { errors, warnings, index } = validateProject(root);
     fs.writeFileSync(path.join(curiousDir(root), 'index.json'), JSON.stringify(index, null, 1));
 
+    for (const warning of warnings)
+    {
+        console.warn(`! ${warning.p}: ${warning.msg}`);
+    }
     for (const error of errors)
     {
         console.error(`✗ ${error.p}: ${error.msg}`);

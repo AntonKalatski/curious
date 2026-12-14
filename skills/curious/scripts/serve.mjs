@@ -5,11 +5,16 @@ import http from 'node:http';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { execFile, execFileSync } from 'node:child_process';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
-import { curiousDir, inside, readJson, isMain, projectRoot, readLines, samePath } from './lib.mjs';
+import {
+    curiousDir, inside, readJson, isMain, projectRoot, readLines, samePath, fileHashAsync,
+} from './lib.mjs';
 import { validateProject } from './validate.mjs';
 import { editorCommand, revealCommand } from './editor.mjs';
+
+const execFileAsync = promisify(execFile);
 
 const VIEWER = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'assets', 'viewer');
 const MIME = {
@@ -70,19 +75,39 @@ function readBody(request)
     });
 }
 
-/** Did the file change after the commit? False outside a git repository. */
-function changedSince(root, commit, file)
+/** Runs git asynchronously without blocking the event loop. Returns stdout lines or null outside git. */
+async function gitLines(root, args)
 {
     try
     {
-        // git exits with 0 when nothing changed and with 1 when the file differs.
-        execFileSync('git', ['-C', root, 'diff', '--quiet', commit, '--', file], { stdio: 'ignore' });
-        return false;
+        const { stdout } = await execFileAsync('git', ['-C', root, ...args], {
+            encoding: 'utf8',
+            maxBuffer: 10 * 1024 * 1024,
+        });
+        return stdout.split(/\r?\n/).filter(Boolean);
     }
-    catch (problem)
+    catch
     {
-        return problem.status === 1;
+        return null;
     }
+}
+
+function matchesAnyChangedPath(target, changedSet)
+{
+    const normalized = target.replace(/\\/g, '/').replace(/\/+$/, '');
+    if (changedSet.has(normalized))
+    {
+        return true;
+    }
+    const prefix = `${normalized}/`;
+    for (const candidate of changedSet)
+    {
+        if (candidate.startsWith(prefix))
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 function trackedNodeFiles(node)
@@ -94,15 +119,70 @@ function trackedNodeFiles(node)
     return node.path ? [node.path] : [];
 }
 
-/** Paths of the nodes whose files (main file, callers, steps, events, assets) changed after the scan commit. */
-function staleNodes(root, index)
+/**
+ * Paths of nodes whose files changed after scanning.
+ * Prefers explicit per-file SHA-256 hashes (node.hashes) when recorded; falls back to async batched
+ * git diff + untracked-file detection (one git call per commit, never blocking the event loop).
+ */
+async function staleNodes(root, index)
 {
-    const answers = new Map(); // "commit file" -> changed or not; many nodes share one file
+    const hashCache = new Map();       // relPath -> Promise<string|null>
+    const diffByCommit = new Map();    // commit -> Promise<Set<string>|null>
+    let untrackedPromise = null;
     const stale = [];
+
+    function readHash(relPath)
+    {
+        if (!hashCache.has(relPath))
+        {
+            const absolute = inside(root, relPath);
+            hashCache.set(relPath, absolute ? fileHashAsync(absolute) : Promise.resolve(null));
+        }
+        return hashCache.get(relPath);
+    }
+
+    function readUntracked()
+    {
+        if (!untrackedPromise)
+        {
+            untrackedPromise = gitLines(root, ['ls-files', '--others', '--exclude-standard'])
+                .then(lines => (lines ? new Set(lines) : new Set()));
+        }
+        return untrackedPromise;
+    }
+
+    function readCommitDiff(commit)
+    {
+        if (!diffByCommit.has(commit))
+        {
+            diffByCommit.set(commit, gitLines(root, ['diff', '--name-only', commit])
+                .then(lines => (lines ? new Set(lines) : null)));
+        }
+        return diffByCommit.get(commit);
+    }
 
     for (const node of index)
     {
-        // The hash goes to the git command line: only a real hash is let through.
+        const hasHashes = Boolean(node.hashes) && Object.keys(node.hashes).length > 0;
+        if (hasHashes)
+        {
+            let isHashStale = false;
+            for (const [file, expected] of Object.entries(node.hashes))
+            {
+                const actual = await readHash(file);
+                if (actual !== expected)
+                {
+                    isHashStale = true;
+                    break;
+                }
+            }
+            if (isHashStale)
+            {
+                stale.push(node.p);
+            }
+            continue;
+        }
+
         const hasCommit = COMMIT_HASH.test(node.commit || '');
         const trackedFiles = trackedNodeFiles(node);
         if (!hasCommit || trackedFiles.length === 0)
@@ -110,15 +190,18 @@ function staleNodes(root, index)
             continue;
         }
 
+        const [diffSet, untrackedSet] = await Promise.all([readCommitDiff(node.commit), readUntracked()]);
+        if (!diffSet)
+        {
+            continue;
+        }
+
         let isChanged = false;
         for (const file of trackedFiles)
         {
-            const key = `${node.commit} ${file}`;
-            if (!answers.has(key))
-            {
-                answers.set(key, changedSince(root, node.commit, file));
-            }
-            if (answers.get(key))
+            const isModified = matchesAnyChangedPath(file, diffSet);
+            const isUntracked = matchesAnyChangedPath(file, untrackedSet);
+            if (isModified || isUntracked)
             {
                 isChanged = true;
                 break;
@@ -206,7 +289,7 @@ class Viewer
             }
             else if (request.method === 'GET')
             {
-                this.handleGet(url, request, response);
+                await this.handleGet(url, request, response);
             }
             else
             {
@@ -259,7 +342,7 @@ class Viewer
         sendJson(response, 200, { ok: true });
     }
 
-    handleGet(url, request, response)
+    async handleGet(url, request, response)
     {
         const query = url.searchParams;
         switch (url.pathname)
@@ -280,7 +363,7 @@ class Viewer
                 sendJson(response, 200, this.config());
                 break;
             case '/api/stale':
-                sendJson(response, 200, staleNodes(this.root, validateProject(this.root).index));
+                sendJson(response, 200, await staleNodes(this.root, validateProject(this.root).index));
                 break;
             case '/api/identity':
                 sendJson(response, 200, { app: 'curious', root: this.root, pid: process.pid });
@@ -338,9 +421,17 @@ class Viewer
 
         const lines = readLines(file);
         const from = Math.max(1, parseInt(query.get('from'), 10) || 1);
-        const requestedTo = parseInt(query.get('to'), 10) || lines.length;
-        const to = Math.min(lines.length, requestedTo, from + MAX_SOURCE_LINES - 1);
-        sendJson(response, 200, { from, lines: lines.slice(from - 1, to) });
+        const requestedTo = Math.min(lines.length, parseInt(query.get('to'), 10) || lines.length);
+        const to = Math.min(requestedTo, from + MAX_SOURCE_LINES - 1);
+        const hasMore = to < requestedTo;
+        sendJson(response, 200, {
+            from,
+            to,
+            totalLines: lines.length,
+            hasMore,
+            nextFrom: hasMore ? to + 1 : null,
+            lines: lines.slice(from - 1, to),
+        });
     }
 
     /** A file of the viewer page itself. */

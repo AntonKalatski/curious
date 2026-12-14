@@ -2,16 +2,16 @@
   "id": "crafting",
   "language": "en",
   "name": "CraftingBench.Craft(recipeId)",
-  "title": "How crafting consumes ingredients and grants an item",
-  "role": "Validates ingredients, deducts them atomically, and adds the crafted item",
-  "summary": "CraftingBench keeps crafting atomic: it checks every required ingredient before mutating inventory, deducts the cost first, then grants the output ScriptableObject item and plays confirmation feedback.",
+  "title": "How crafting checks ingredients and grants an item",
+  "role": "Validates ingredients, deducts them, grants the crafted item, and plays feedback",
+  "summary": "CraftingBench checks all required ingredients before mutating inventory, deducts the cost, adds the output ScriptableObject item, plays a confirmation sound, and returns true. In this compact demo, Inventory methods are stubs illustrating the call order.",
   "kind": "code",
   "level": 3,
   "view": "flow",
   "path": "Assets/Scripts/CraftingBench.cs",
   "line": 7,
   "codeRange": [7, 15],
-  "pattern": "Check-then-commit transaction",
+  "pattern": "Check-then-commit sequence",
   "context": "In: recipe id (e.g. \"health_potion\"). Out: true if crafted, false when ingredients are missing.",
   "calledBy": [
     {
@@ -30,7 +30,7 @@
       "by": "RecipeBook"
     },
     {
-      "text": "Stops early if any required ingredient is missing",
+      "text": "Stops early and returns false if any required ingredient is missing",
       "line": 10,
       "code": "if (!_inventory.HasAll(recipe.Cost)) return false;",
       "by": "Inventory.HasAll"
@@ -42,11 +42,22 @@
       "by": "Inventory.Consume"
     },
     {
-      "text": "Adds the resulting item asset and plays the craft sound",
+      "text": "Adds the resulting item asset to inventory",
       "line": 12,
       "code": "_inventory.Add(recipe.Output);",
       "example": "_inventory.Add(HealthPotion.asset)",
       "by": "Inventory.Add"
+    },
+    {
+      "text": "Plays the craft confirmation sound",
+      "line": 13,
+      "code": "_audio.PlaySuccess();",
+      "by": "CraftAudio.PlaySuccess"
+    },
+    {
+      "text": "Signals to the caller that crafting succeeded",
+      "line": 14,
+      "code": "return true;"
     }
   ],
   "data": [
@@ -58,13 +69,13 @@
     {
       "name": "_inventory",
       "type": "Inventory",
-      "why": "Single source of truth for owned items and stack counts"
+      "why": "Single source of truth for owned items and stack counts (stubbed in this demo)"
     }
   ],
   "why": "Checking HasAll before Consume prevents partial deductions when the player is short on one ingredient, avoiding lost items on failed crafts.",
   "breaksIf": [
     "HasAll() is skipped: players lose ingredients even when they cannot complete the recipe",
-    "Add() runs before Consume(): an exception during Consume duplicates the crafted item"
+    "Add() runs before Consume(): a failure during Consume could leave the player with extra items"
   ],
   "assets": [
     {

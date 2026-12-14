@@ -1,4 +1,5 @@
-// Shared helpers for the scripts: file walking, Unity project lookup, safe paths, git.
+// Shared helpers for the scripts: file walking, Unity project lookup, safe paths, git, hashing.
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -46,15 +47,57 @@ export function projectRoot(argument)
     return root;
 }
 
-/** File text as lines, with Windows line endings removed. */
-export function readLines(file)
+/** Strips a single leading UTF-8 BOM if present (common in Unity/Windows files). */
+function stripBom(text)
 {
-    return fs.readFileSync(file, 'utf8').split(/\r?\n/);
+    return text.startsWith('\uFEFF') ? text.slice(1) : text;
 }
 
+/** File text as lines, with leading BOM and Windows line endings removed. */
+export function readLines(file)
+{
+    return stripBom(fs.readFileSync(file, 'utf8')).split(/\r?\n/);
+}
+
+/** Parses a JSON file, tolerating a single leading UTF-8 BOM and naming the file on failure. */
 export function readJson(file)
 {
-    return JSON.parse(fs.readFileSync(file, 'utf8'));
+    const text = stripBom(fs.readFileSync(file, 'utf8'));
+    try
+    {
+        return JSON.parse(text);
+    }
+    catch (problem)
+    {
+        throw new Error(`invalid JSON in ${file}: ${problem.message}`);
+    }
+}
+
+/** SHA-256 hex digest of a file's raw bytes, or null if the file cannot be read. */
+export function fileHash(file)
+{
+    try
+    {
+        return crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
+    }
+    catch
+    {
+        return null;
+    }
+}
+
+/** Async SHA-256 hex digest of a file's raw bytes, or null if the file cannot be read. */
+export async function fileHashAsync(file)
+{
+    try
+    {
+        const bytes = await fs.promises.readFile(file);
+        return crypto.createHash('sha256').update(bytes).digest('hex');
+    }
+    catch
+    {
+        return null;
+    }
 }
 
 /** The folder where the maps of a project are kept. */

@@ -10,20 +10,30 @@ import { t } from './i18n.js';
 // Diagram kind -> the function that draws it. "stack" has no drawing of its own, see renderView.
 const VIEWS = { flow, parts, events, states };
 
-async function renderChild(parentPath, id, ctx)
+async function renderChild(parentPath, id, ctx, trail)
 {
     const childPath = ctx.resolve(`${parentPath}/${id}`);
+    if (trail.has(childPath))
+    {
+        return [create('div', { class: 'callout' }, `Reference cycle detected at ${childPath}`)];
+    }
     const child = await api.node(childPath);
-    return renderView(child, childPath, ctx);
+    return renderView(child, childPath, ctx, trail);
 }
 
 /** Returns a list of blocks. The stack view is the children's diagrams one under another. */
-export async function renderView(node, nodePath, ctx)
+export async function renderView(node, nodePath, ctx, trail = new Set())
 {
+    if (trail.has(nodePath))
+    {
+        return [create('div', { class: 'callout' }, `Reference cycle detected at ${nodePath}`)];
+    }
     if (node.view === 'stack')
     {
+        const nextTrail = new Set(trail);
+        nextTrail.add(nodePath);
         // All children are requested at once: a page of ten diagrams should not load one by one.
-        const blocks = await Promise.all(node.children.map(id => renderChild(nodePath, id, ctx)));
+        const blocks = await Promise.all((node.children || []).map(id => renderChild(nodePath, id, ctx, nextTrail)));
         return blocks.flat();
     }
 

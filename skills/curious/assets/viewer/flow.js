@@ -66,14 +66,43 @@ function codeRow(file, line, pieces, step)
         create('span', { class: 'note' }, step ? step.text : ''));
 }
 
+/** Loads the full requested range across server page boundaries without silently truncating. */
+async function loadSourceRange(file, from, to)
+{
+    const collected = [];
+    let cursor = from;
+    let firstFrom = from;
+
+    while (cursor <= to)
+    {
+        const page = await api.source(file, cursor, to);
+        if (collected.length === 0)
+        {
+            firstFrom = page.from;
+        }
+        collected.push(...page.lines);
+        if (!page.hasMore || !page.nextFrom)
+        {
+            break;
+        }
+        cursor = page.nextFrom;
+    }
+    return { from: firstFrom, lines: collected };
+}
+
 /** The same steps as lines of the file, from the first step's line to the last one's. */
 async function codeBody(node)
 {
     const steps = ownSteps(node);
     const stepLines = steps.map(step => step.line);
-    const [from, to] = node.codeRange || [Math.min(...stepLines), Math.max(...stepLines)];
+    const hasExplicitRange = Array.isArray(node.codeRange) && node.codeRange.length === 2;
+    if (!hasExplicitRange && stepLines.length === 0)
+    {
+        throw new Error('No steps in this file to display as code.');
+    }
+    const [from, to] = hasExplicitRange ? node.codeRange : [Math.min(...stepLines), Math.max(...stepLines)];
 
-    const source = await api.source(node.path, from, to);
+    const source = await loadSourceRange(node.path, from, to);
     const colored = highlightLines(withoutCommonIndent(source.lines), node.path);
 
     const rows = colored.map((pieces, index) =>
@@ -118,7 +147,8 @@ function entryRow(node)
 
 export function flow(node, nodePath, ctx)
 {
-    const canShowCode = Boolean(node.path) && node.steps.some(step => step.line);
+    const hasLocalCode = Array.isArray(node.codeRange) || ownSteps(node).length > 0;
+    const canShowCode = Boolean(node.path) && hasLocalCode;
     const body = create('div', {});
     const schemeButton = create('button', { onclick: event => choose(event, false) }, t('flow.scheme'));
     const codeButton = create('button', { onclick: event => choose(event, true) }, t('flow.code'));

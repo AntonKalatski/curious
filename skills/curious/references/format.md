@@ -75,6 +75,8 @@ Paths (`path`) are relative to the repository root, with `/`.
 | `closed` | for packages | `true` until the package is expanded |
 | `ref` | for references | path to a node explained elsewhere, e.g. `crafting/bench/inventory`; then only `id`, `name`, `ref` are needed |
 | `commit` | in a git project | `git rev-parse HEAD` at scan time; "code changed" is computed from it |
+| `hashes` | optional | `{ "path/to/File.cs": "<sha256>" }`: exact file fingerprints at scan time; when set, staleness compares against these hashes even for untracked or uncommitted files |
+| `ignoredLines` | optional | list of line numbers inside `codeRange` intentionally omitted from `steps` |
 | `scannedAt` | always | scan date, `YYYY-MM-DD` |
 
 ### A step

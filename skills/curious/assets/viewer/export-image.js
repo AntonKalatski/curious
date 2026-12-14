@@ -215,11 +215,13 @@ function drawCard(root, cardEl, base, colors, fonts)
         }));
     }
 
-    const nameEl = cardEl.querySelector('.name');
-    if (nameEl)
+    // Performer names can span two .name spans (e.g. "Inventory" + ".HasAll"); join all of them.
+    const nameEls = Array.from(cardEl.querySelectorAll('.name'));
+    if (nameEls.length > 0)
     {
-        const nr = nameEl.getBoundingClientRect();
-        const lines = wrapText(nameEl.textContent, rect.width - 28, 14, 2);
+        const nr = nameEls[0].getBoundingClientRect();
+        const fullName = nameEls.map(node => node.textContent).join('');
+        const lines = wrapText(fullName, rect.width - 28, 14, 2);
         appendTextLines(root, lines, nr.x - base.x + EXPORT_PADDING, nr.y - base.y + EXPORT_PADDING + 13, 18, {
             fill: colors.text,
             'font-family': fonts.mono,
@@ -238,6 +240,17 @@ function drawCard(root, cardEl, base, colors, fonts)
             fill: colors.text2,
             'font-family': fonts.sans,
             'font-size': 13,
+        });
+    }
+
+    for (const transitionEl of cardEl.querySelectorAll('.trans'))
+    {
+        const tr = transitionEl.getBoundingClientRect();
+        const lines = wrapText(transitionEl.textContent, rect.width - 28, 12, 2);
+        appendTextLines(root, lines, tr.x - base.x + EXPORT_PADDING, tr.y - base.y + EXPORT_PADDING + 11, 16, {
+            fill: colors.text2,
+            'font-family': fonts.sans,
+            'font-size': 12,
         });
     }
 

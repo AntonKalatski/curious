@@ -91,29 +91,125 @@ function indexTypes(file, relPath, classes)
     });
 }
 
-/** Packages from the manifest, each with the folder where its sources are, when they are on disk. */
+function readPackageLock(unityRoot)
+{
+    const lockFile = path.join(unityRoot, 'Packages', 'packages-lock.json');
+    if (!fs.existsSync(lockFile))
+    {
+        return {};
+    }
+    try
+    {
+        return readJson(lockFile).dependencies || {};
+    }
+    catch
+    {
+        return {};
+    }
+}
+
+/** Reads package.json inside a candidate folder, or null if absent/unreadable. */
+function readPackageMetadata(folder)
+{
+    const metadataFile = path.join(folder, 'package.json');
+    if (!fs.existsSync(metadataFile))
+    {
+        return null;
+    }
+    try
+    {
+        return readJson(metadataFile);
+    }
+    catch
+    {
+        return null;
+    }
+}
+
+/** True when a cached folder matches the requested package name and resolved version (or git hash). */
+function matchesCachedPackage(folderPath, folderName, name, expectedVersion, expectedHash)
+{
+    const metadata = readPackageMetadata(folderPath);
+    if (metadata)
+    {
+        if (metadata.name && metadata.name !== name)
+        {
+            return false;
+        }
+        if (expectedVersion && metadata.version)
+        {
+            return metadata.version === expectedVersion;
+        }
+    }
+
+    if (expectedVersion && folderName === `${name}@${expectedVersion}`)
+    {
+        return true;
+    }
+    const shortHash = expectedHash ? expectedHash.slice(0, 10) : '';
+    if (shortHash && folderName.startsWith(`${name}@${shortHash}`))
+    {
+        return true;
+    }
+    return !expectedVersion && folderName === name;
+}
+
+/** Packages from the manifest, each with the folder where its exact resolved sources live on disk. */
 function readPackages(root, unityRoot)
 {
     const manifest = readJson(path.join(unityRoot, 'Packages', 'manifest.json'));
+    const lockDeps = readPackageLock(unityRoot);
     const cache = path.join(unityRoot, 'Library', 'PackageCache');
     const cachedFolders = fs.existsSync(cache) ? fs.readdirSync(cache) : [];
 
-    // A local package lies in Packages/; a downloaded one in the cache, as "name" or "name@version".
-    function sourceOf(name)
+    // Local/file packages live under Packages/ or a file: path; cached packages must match resolved version.
+    function sourceOf(name, manifestVersion, lockEntry)
     {
+        const resolvedVersion = lockEntry?.version || manifestVersion;
+        const expectedHash = lockEntry?.hash || '';
+
+        if (typeof resolvedVersion === 'string' && resolvedVersion.startsWith('file:'))
+        {
+            const fileTarget = path.resolve(unityRoot, 'Packages', resolvedVersion.slice('file:'.length));
+            if (fs.existsSync(fileTarget))
+            {
+                return rel(root, fileTarget);
+            }
+        }
+
         const localFolder = path.join(unityRoot, 'Packages', name);
         if (fs.existsSync(localFolder))
         {
             return rel(root, localFolder);
         }
 
-        const cachedFolder = cachedFolders.find(folder => folder === name || folder.startsWith(name + '@'));
-        return cachedFolder ? rel(root, path.join(cache, cachedFolder)) : null;
+        const candidates = cachedFolders.filter(folder => folder === name || folder.startsWith(`${name}@`));
+        const exactName = expectedHash ? '' : `${name}@${resolvedVersion}`;
+        if (exactName && candidates.includes(exactName))
+        {
+            const exactPath = path.join(cache, exactName);
+            if (matchesCachedPackage(exactPath, exactName, name, resolvedVersion, expectedHash))
+            {
+                return rel(root, exactPath);
+            }
+        }
+
+        for (const folder of candidates)
+        {
+            const candidatePath = path.join(cache, folder);
+            if (matchesCachedPackage(candidatePath, folder, name, resolvedVersion, expectedHash))
+            {
+                return rel(root, candidatePath);
+            }
+        }
+        return null;
     }
 
     return Object.entries(manifest.dependencies || {}).map(([name, version]) =>
     {
-        return { name, version, source: sourceOf(name) };
+        const lockEntry = lockDeps[name];
+        const resolvedVersion = lockEntry?.version || version;
+        return { name, version: resolvedVersion, source: sourceOf(name, version, lockEntry) };
     });
 }
 

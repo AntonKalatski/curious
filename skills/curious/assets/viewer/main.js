@@ -260,22 +260,36 @@ async function drawHome(drawNumber)
 
 async function drawNode(drawNumber)
 {
-    const node = await api.node(state.cur);
-    const blocks = await renderView(node, state.cur, ctx);
-    const selected = state.sel === state.cur ? node : await api.node(state.sel);
-    if (drawNumber !== lastDraw)
+    try
     {
-        return; // a newer draw has started while this one waited
+        const node = await api.node(state.cur);
+        const blocks = await renderView(node, state.cur, ctx);
+        const selected = state.sel === state.cur ? node : await api.node(state.sel);
+        if (drawNumber !== lastDraw)
+        {
+            return; // a newer draw has started while this one waited
+        }
+
+        // An overview names the parts without going inside. Say so, and say how to get more.
+        const overviewNote = currentMap()?.overview
+            ? create('div', { class: 'callout', style: 'margin-top:0' }, t('overview.note'))
+            : null;
+
+        fill('schema', overviewNote, blocks, legend());
+        fill('panel', panel(selected, state.sel, ctx));
+        fill('foot', footText(selected));
     }
-
-    // An overview names the parts without going inside. Say so, and say how to get more.
-    const overviewNote = currentMap()?.overview
-        ? create('div', { class: 'callout', style: 'margin-top:0' }, t('overview.note'))
-        : null;
-
-    fill('schema', overviewNote, blocks, legend());
-    fill('panel', panel(selected, state.sel, ctx));
-    fill('foot', footText(selected));
+    catch (problem)
+    {
+        if (drawNumber !== lastDraw)
+        {
+            return;
+        }
+        fill('schema');
+        fill('panel');
+        fill('foot');
+        fill('banner', create('div', {}, t('error.map', state.cur, problem.message)));
+    }
 }
 
 /** Updates only the selected outline and side breakdown panel, keeping diagram DOM and layout untouched. */

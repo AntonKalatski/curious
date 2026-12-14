@@ -22,8 +22,9 @@ function stateCard(state, transitions)
 
 export function states(node, nodePath, ctx)
 {
-    const transitions = node.transitions || [];
-    const cards = node.states.map(state => stateCard(state, transitions));
+    const transitions = Array.isArray(node.transitions) ? node.transitions.filter(item => item && item.from) : [];
+    const validStates = Array.isArray(node.states) ? node.states.filter(item => item && item.name) : [];
+    const cards = validStates.map(state => stateCard(state, transitions));
 
     return create('section', { class: frameClass(nodePath, ctx), 'data-node': nodePath },
         frameHead(node, nodePath, ctx),

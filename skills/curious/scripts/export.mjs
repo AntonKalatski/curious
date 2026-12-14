@@ -119,14 +119,43 @@ class MarkdownExport
         this.addList(this.label('export.listens', signal), listeners);
     }
 
+    addCalledBy(node)
+    {
+        const callers = (node.calledBy || [])
+            .filter(caller => caller && caller.name)
+            .map(caller =>
+            {
+                const where = location(caller.path, caller.line);
+                const role = caller.role ? ` — ${caller.role}` : '';
+                return `\`${caller.name}\`${role}${where}`;
+            });
+        this.addList(this.label('panel.calledBy'), callers);
+    }
+
+    addLinks(node)
+    {
+        const links = (node.links || [])
+            .filter(link => Boolean(link?.from) && Boolean(link?.to))
+            .map(link =>
+            {
+                const detail = link.label ? `: ${link.label}` : '';
+                return `\`${link.from}\` → \`${link.to}\`${detail}`;
+            });
+        this.addList(this.label('legend.uses'), links);
+    }
+
     addStates(node)
     {
-        const states = (node.states || []).map(state => named(state.name, state.role));
-        const transitions = (node.transitions || []).map(transition =>
-        {
-            const where = location(transition.path, transition.line);
-            return `${transition.from} → ${transition.to}: ${transition.on}${where}`;
-        });
+        const states = (node.states || [])
+            .filter(state => state && state.name)
+            .map(state => named(state.name, state.role));
+        const transitions = (node.transitions || [])
+            .filter(transition => Boolean(transition?.from) && Boolean(transition?.to))
+            .map(transition =>
+            {
+                const where = location(transition.path, transition.line);
+                return `${transition.from} → ${transition.to}: ${transition.on}${where}`;
+            });
         this.addList(this.label('export.states'), states);
         this.addList(this.label('export.transitions'), transitions);
     }
@@ -155,7 +184,9 @@ class MarkdownExport
             this.add(`${this.label('panel.context')}: ${node.context}`, '');
         }
 
+        this.addCalledBy(node);
         this.addSteps(node);
+        this.addLinks(node);
         this.addList(this.label('panel.data'), (node.data || []).map(item => named(`${item.name}: ${item.type}`, item.why)));
         this.addEvents(node);
         this.addStates(node);
