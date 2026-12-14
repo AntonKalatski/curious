@@ -1,0 +1,80 @@
+{
+  "id": "crafting",
+  "language": "en",
+  "name": "CraftingBench.Craft(recipeId)",
+  "title": "How crafting consumes ingredients and grants an item",
+  "role": "Validates ingredients, deducts them atomically, and adds the crafted item",
+  "summary": "CraftingBench keeps crafting atomic: it checks every required ingredient before mutating inventory, deducts the cost first, then grants the output ScriptableObject item and plays confirmation feedback.",
+  "kind": "code",
+  "level": 3,
+  "view": "flow",
+  "path": "Assets/Scripts/CraftingBench.cs",
+  "line": 7,
+  "codeRange": [7, 15],
+  "pattern": "Check-then-commit transaction",
+  "context": "In: recipe id (e.g. \"health_potion\"). Out: true if crafted, false when ingredients are missing.",
+  "calledBy": [
+    {
+      "name": "CraftingScreen.OnCraftClick",
+      "role": "fires when the player clicks the Craft button in UI",
+      "path": "Assets/Scripts/CraftingScreen.cs",
+      "line": 7
+    }
+  ],
+  "steps": [
+    {
+      "text": "Looks up the recipe definition by id",
+      "line": 9,
+      "code": "var recipe = _recipes.Find(recipeId);",
+      "example": "_recipes.Find(\"health_potion\") -> 2 Herb + 1 Vial => HealthPotion",
+      "by": "RecipeBook"
+    },
+    {
+      "text": "Stops early if any required ingredient is missing",
+      "line": 10,
+      "code": "if (!_inventory.HasAll(recipe.Cost)) return false;",
+      "by": "Inventory.HasAll"
+    },
+    {
+      "text": "Removes the required ingredients from the player's bag",
+      "line": 11,
+      "code": "_inventory.Consume(recipe.Cost);",
+      "by": "Inventory.Consume"
+    },
+    {
+      "text": "Adds the resulting item asset and plays the craft sound",
+      "line": 12,
+      "code": "_inventory.Add(recipe.Output);",
+      "example": "_inventory.Add(HealthPotion.asset)",
+      "by": "Inventory.Add"
+    }
+  ],
+  "data": [
+    {
+      "name": "_recipes",
+      "type": "RecipeBook",
+      "why": "Read-only catalog mapping recipe ids to costs and output assets"
+    },
+    {
+      "name": "_inventory",
+      "type": "Inventory",
+      "why": "Single source of truth for owned items and stack counts"
+    }
+  ],
+  "why": "Checking HasAll before Consume prevents partial deductions when the player is short on one ingredient, avoiding lost items on failed crafts.",
+  "breaksIf": [
+    "HasAll() is skipped: players lose ingredients even when they cannot complete the recipe",
+    "Add() runs before Consume(): an exception during Consume duplicates the crafted item"
+  ],
+  "assets": [
+    {
+      "path": "Assets/Items/HealthPotion.asset",
+      "role": "Output ScriptableObject granted by the \"health_potion\" recipe"
+    }
+  ],
+  "digDeeper": [
+    "Inventory",
+    "CraftingScreen"
+  ],
+  "scannedAt": "2026-12-14"
+}

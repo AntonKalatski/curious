@@ -1,0 +1,14 @@
+{
+  "name": "curious",
+  "displayName": "Curious",
+  "version": "0.1.0",
+  "description": "Generates readable codebase architecture diagrams and line-linked code walkthroughs in a local browser viewer. Built for Unity projects and works on any codebase.",
+  "author": "Anton Kalatski",
+  "homepage": "https://github.com/AntonKalatski/curious",
+  "repository": "https://github.com/AntonKalatski/curious",
+  "suggestedPrompts": [
+    "/curious overview of this project",
+    "/curious explain how the main entry point works",
+    "/curious explain the changes on my current branch"
+  ]
+}

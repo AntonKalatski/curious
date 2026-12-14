@@ -1,0 +1,22 @@
+[
+ {
+  "p": "crafting",
+  "id": "crafting",
+  "name": "CraftingBench.Craft(recipeId)",
+  "title": "How crafting consumes ingredients and grants an item",
+  "role": "Validates ingredients, deducts them atomically, and adds the crafted item",
+  "kind": "code",
+  "level": 3,
+  "language": "en",
+  "view": "flow",
+  "path": "Assets/Scripts/CraftingBench.cs",
+  "line": 7,
+  "files": [
+   "Assets/Scripts/CraftingBench.cs",
+   "Assets/Scripts/CraftingScreen.cs",
+   "Assets/Items/HealthPotion.asset"
+  ],
+  "scannedAt": "2026-12-14",
+  "children": []
+ }
+]

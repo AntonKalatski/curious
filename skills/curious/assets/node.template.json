@@ -1,0 +1,40 @@
+{
+  "id": "<folder-name>",
+  "name": "<Class.Method(args) as in the code>",
+  "title": "<A headline in plain words: what happens here>",
+  "role": "<One line: what this is for a person>",
+  "summary": "<Two or three sentences: what it does and why it exists>",
+  "pattern": "<Common name of the technique, if it has one>",
+  "context": "<What goes in, what comes out, what to know before reading the steps>",
+  "kind": "code",
+  "level": 3,
+  "path": "<path/from/repository/root/File.cs>",
+  "line": 0,
+  "view": "flow",
+  "codeRange": [0, 0],
+  "children": ["<child-id>"],
+  "calledBy": [
+    { "name": "<Caller.Method>", "role": "<when it calls>", "path": "<path/to/Caller.cs>", "line": 0 }
+  ],
+  "steps": [
+    {
+      "text": "<A phrase: what happens at this step>",
+      "by": "<Class or Class.Method that does it>",
+      "line": 0,
+      "code": "<that line of the file, copied verbatim>",
+      "example": "<the same line with real values>",
+      "child": "<child-id, if the step goes into another node>"
+    }
+  ],
+  "data": [
+    { "name": "<_field>", "type": "<Type>", "why": "<why the state is kept this way>" }
+  ],
+  "why": "<Why it is built this way and not otherwise>",
+  "breaksIf": ["<What breaks if it is changed or used differently>"],
+  "assets": [
+    { "path": "<path/to/Asset.prefab>", "role": "<what this asset is here>" }
+  ],
+  "digDeeper": ["<A topic worth explaining next>"],
+  "commit": "<git rev-parse HEAD>",
+  "scannedAt": "<YYYY-MM-DD>"
+}

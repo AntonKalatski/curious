@@ -1,0 +1,26 @@
+{
+  "name": "curious",
+  "version": "0.1.0",
+  "private": true,
+  "license": "MIT",
+  "description": "Skill for AI coding agents: readable diagrams and code walkthroughs for Unity projects, no black boxes",
+  "author": "Anton Kalatski",
+  "homepage": "https://github.com/AntonKalatski/curious",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/AntonKalatski/curious.git"
+  },
+  "type": "module",
+  "engines": {
+    "node": ">=18"
+  },
+  "scripts": {
+    "lint": "eslint .",
+    "lint:fix": "eslint . --fix",
+    "test": "node test/smoke.mjs"
+  },
+  "devDependencies": {
+    "@stylistic/eslint-plugin": "^6.1.0",
+    "eslint": "^10.17.0"
+  }
+}

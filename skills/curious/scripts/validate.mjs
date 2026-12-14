@@ -1,0 +1,461 @@
+#!/usr/bin/env node
+// Validates the maps in .curious/ and builds .curious/index.json, a short list of every node.
+// Usage: node validate.mjs [project root]. Exit code 1 if there are errors.
+import fs from 'node:fs';
+import path from 'node:path';
+import { curiousDir, inside, readJson, isMain, projectRoot, readLines } from './lib.mjs';
+
+const KINDS = ['code', 'asset', 'package'];
+const VIEWS = ['flow', 'parts', 'events', 'states', 'stack'];
+const LEVELS = [1, 2, 3];
+const SAFE_FOLDER_NAME = /^[\w.-]+$/;
+
+function hasItems(list)
+{
+    return Array.isArray(list) && list.length > 0;
+}
+
+/** Walks every map, collects the errors and the short index. A node is addressed by its path: "map/node/node". */
+class MapValidator
+{
+    constructor(root, dir)
+    {
+        this.root = root;               // project root
+        this.dir = dir;                 // the .curious folder
+        this.errors = [];               // { p: node path, msg: what is wrong }
+        this.index = [];                // one short entry per node
+        this.linesByFile = new Map();   // source files already read
+    }
+
+    error(nodePath, message)
+    {
+        this.errors.push({ p: nodePath, msg: message });
+    }
+
+    /** Records an error unless the condition holds. */
+    expect(condition, nodePath, message)
+    {
+        if (!condition)
+        {
+            this.error(nodePath, message);
+        }
+    }
+
+    /** Lines of a project file, or null when it is not a file of the project. Each file is read once. */
+    linesOf(relPath)
+    {
+        if (!this.linesByFile.has(relPath))
+        {
+            const absolute = inside(this.root, relPath);
+            const exists = absolute !== null && fs.existsSync(absolute);
+            const isFile = exists && fs.statSync(absolute).isFile();
+            this.linesByFile.set(relPath, isFile ? readLines(absolute) : null);
+        }
+        return this.linesByFile.get(relPath);
+    }
+
+    /** A code location: the file is in the project, the line exists, the code matches the line verbatim. */
+    checkLocation(nodePath, what, relPath, line, code)
+    {
+        const hasLine = line != null;
+        const hasCode = typeof code === 'string' && code.trim() !== '';
+        if (!relPath)
+        {
+            this.expect(!hasLine && !hasCode, nodePath, `${what}: has a line or code but no path`);
+            return;
+        }
+
+        const absolute = inside(this.root, relPath);
+        if (!absolute || !fs.existsSync(absolute))
+        {
+            this.error(nodePath, `${what}: file is not in the project: ${relPath}`);
+            return;
+        }
+        if (hasCode && !hasLine)
+        {
+            this.error(nodePath, `${what}: has code but no line number`);
+            return;
+        }
+        if (!hasLine)
+        {
+            return;
+        }
+
+        const lines = this.linesOf(relPath);
+        const lineCount = lines ? lines.length : 0;
+        const isLineNumber = Number.isInteger(line) && line >= 1;
+        if (!isLineNumber || line > lineCount)
+        {
+            this.error(nodePath, `${what}: no line ${line} in ${relPath}`);
+            return;
+        }
+
+        const codeIsOnLine = !hasCode || lines[line - 1].trim() === code.trim();
+        this.expect(codeIsOnLine, nodePath, `${what}: code does not match line ${line} of ${relPath}`);
+    }
+
+    /** Safely reads an optional array field; reports an error if it exists with the wrong type. */
+    readList(nodePath, field, value)
+    {
+        if (value == null)
+        {
+            return [];
+        }
+        if (!Array.isArray(value))
+        {
+            this.error(nodePath, `${field} must be a list`);
+            return [];
+        }
+        return value;
+    }
+
+    checkReference(nodePath, reference)
+    {
+        const isText = typeof reference === 'string' && reference !== '';
+        if (!isText)
+        {
+            this.error(nodePath, 'ref must be a non-empty string');
+            return;
+        }
+        const isInsideMaps = inside(this.dir, reference) !== null;
+        const targetExists = fs.existsSync(path.join(this.dir, reference, 'node.json'));
+        this.expect(isInsideMaps && targetExists, nodePath, `ref points nowhere: ${reference}`);
+    }
+
+    checkCodeRange(nodePath, node)
+    {
+        if (node.codeRange == null)
+        {
+            return;
+        }
+        const isPair = Array.isArray(node.codeRange) && node.codeRange.length === 2;
+        if (!isPair)
+        {
+            this.error(nodePath, 'codeRange must be [from, to]');
+            return;
+        }
+        const [from, to] = node.codeRange;
+        const isValidNumbers = Number.isInteger(from) && Number.isInteger(to);
+        if (!isValidNumbers || from < 1 || to < from)
+        {
+            this.error(nodePath, `codeRange [${from}, ${to}] is invalid`);
+            return;
+        }
+        if (!node.path)
+        {
+            this.error(nodePath, 'codeRange requires path');
+            return;
+        }
+        const lines = this.linesOf(node.path);
+        const lineCount = lines ? lines.length : 0;
+        if (lineCount > 0 && to > lineCount)
+        {
+            this.error(nodePath, `codeRange [${from}, ${to}] exceeds ${node.path} (${lineCount} lines)`);
+        }
+    }
+
+    checkCalledBy(nodePath, node)
+    {
+        const callers = this.readList(nodePath, 'calledBy', node.calledBy);
+        callers.forEach((caller, index) =>
+        {
+            const label = `calledBy ${index + 1}`;
+            if (!caller || typeof caller !== 'object')
+            {
+                this.error(nodePath, `${label}: must be an object`);
+                return;
+            }
+            this.checkLocation(nodePath, label, caller.path, caller.line);
+        });
+    }
+
+    checkFields(nodePath, node, children)
+    {
+        this.expect(node.role, nodePath, 'missing field: role');
+        this.expect(node.summary, nodePath, 'missing field: summary');
+        this.expect(KINDS.includes(node.kind), nodePath, `kind must be one of: ${KINDS.join(', ')}`);
+        this.expect(LEVELS.includes(node.level), nodePath, 'level must be 1, 2 or 3');
+        this.expect(!node.view || VIEWS.includes(node.view), nodePath, `view must be one of: ${VIEWS.join(', ')}`);
+
+        // Every diagram kind needs the data it draws.
+        switch (node.view)
+        {
+            case 'flow':
+                this.expect(hasItems(node.steps), nodePath, 'view flow needs steps');
+                break;
+            case 'events':
+                this.expect(node.events?.signal, nodePath, 'view events needs events.signal');
+                break;
+            case 'states':
+                this.expect(hasItems(node.states), nodePath, 'view states needs states');
+                break;
+            case 'parts':
+            case 'stack':
+                this.expect(children.length > 0, nodePath, `view ${node.view} needs children`);
+                break;
+        }
+
+        this.checkLocation(nodePath, 'node', node.path, node.line);
+        this.checkCodeRange(nodePath, node);
+        this.checkCalledBy(nodePath, node);
+    }
+
+    checkSteps(nodePath, node, children)
+    {
+        const steps = this.readList(nodePath, 'steps', node.steps);
+        steps.forEach((step, index) =>
+        {
+            const label = `step ${index + 1}`;
+            if (!step || typeof step !== 'object')
+            {
+                this.error(nodePath, `${label}: must be an object`);
+                return;
+            }
+            const childIsKnown = !step.child || children.includes(step.child);
+            this.expect(step.text, nodePath, `${label}: missing text`);
+            this.expect(childIsKnown, nodePath, `${label}: child "${step.child}" is not in children`);
+            this.checkLocation(nodePath, label, step.path || node.path, step.line, step.code);
+        });
+
+        // "Under the hood" has to answer why it is built this way and what breaks.
+        if (node.level === 3 && steps.length > 0)
+        {
+            this.expect(node.why, nodePath, 'level 3: missing field: why');
+            this.expect(hasItems(node.breaksIf), nodePath, 'level 3: missing field: breaksIf');
+        }
+    }
+
+    checkLinks(nodePath, node, children)
+    {
+        for (const link of this.readList(nodePath, 'links', node.links))
+        {
+            if (!link || typeof link !== 'object')
+            {
+                this.error(nodePath, 'link must be an object');
+                continue;
+            }
+            const endsAreChildren = children.includes(link.from) && children.includes(link.to);
+            this.expect(endsAreChildren, nodePath, `link ${link.from} -> ${link.to}: both ends must be in children`);
+        }
+    }
+
+    checkAssets(nodePath, node)
+    {
+        for (const asset of this.readList(nodePath, 'assets', node.assets))
+        {
+            if (!asset || typeof asset !== 'object')
+            {
+                this.error(nodePath, 'asset must be an object');
+                continue;
+            }
+            this.checkLocation(nodePath, 'asset', asset.path);
+        }
+    }
+
+    checkEvents(nodePath, node)
+    {
+        if (node.events == null)
+        {
+            return;
+        }
+        if (typeof node.events !== 'object')
+        {
+            this.error(nodePath, 'events must be an object');
+            return;
+        }
+        const publishers = this.readList(nodePath, 'events.publishers', node.events.publishers);
+        const listeners = this.readList(nodePath, 'events.listeners', node.events.listeners);
+        for (const party of [...publishers, ...listeners])
+        {
+            if (!party || typeof party !== 'object')
+            {
+                this.error(nodePath, 'event party must be an object');
+                continue;
+            }
+            this.checkLocation(nodePath, `event "${party.name}"`, party.path, party.line);
+        }
+    }
+
+    checkTransitions(nodePath, node)
+    {
+        const states = this.readList(nodePath, 'states', node.states);
+        const stateNames = new Set(states.filter(state => state && typeof state === 'object').map(state => state.name));
+        for (const transition of this.readList(nodePath, 'transitions', node.transitions))
+        {
+            if (!transition || typeof transition !== 'object')
+            {
+                this.error(nodePath, 'transition must be an object');
+                continue;
+            }
+            const label = `transition ${transition.from} -> ${transition.to}`;
+            const statesExist = stateNames.has(transition.from) && stateNames.has(transition.to);
+            this.expect(statesExist, nodePath, `${label}: no such state in states`);
+            this.checkLocation(nodePath, label, transition.path, transition.line);
+        }
+    }
+
+    /** Collects every project file referenced by a node so staleness checks cover callers, steps, events and assets. */
+    collectFiles(node)
+    {
+        const files = new Set();
+        function addPath(candidate)
+        {
+            if (typeof candidate === 'string' && candidate !== '')
+            {
+                files.add(candidate);
+            }
+        }
+
+        addPath(node.path);
+        const lists = [
+            node.steps,
+            node.calledBy,
+            node.assets,
+            node.transitions,
+            node.events?.publishers,
+            node.events?.listeners,
+        ];
+        for (const list of lists)
+        {
+            if (!Array.isArray(list))
+            {
+                continue;
+            }
+            for (const item of list)
+            {
+                addPath(item?.path);
+            }
+        }
+        return Array.from(files);
+    }
+
+    /** Checks one node, adds it to the index, then goes into its children. */
+    visit(nodePath)
+    {
+        let node;
+        try
+        {
+            node = readJson(path.join(this.dir, nodePath, 'node.json'));
+        }
+        catch (problem)
+        {
+            this.error(nodePath, `node.json is unreadable: ${problem.message}`);
+            return;
+        }
+        if (!node || typeof node !== 'object' || Array.isArray(node))
+        {
+            this.error(nodePath, 'node.json must be a JSON object');
+            return;
+        }
+
+        const children = this.readList(nodePath, 'children', node.children);
+        const folderName = nodePath.split('/').pop();
+        this.expect(node.id === folderName, nodePath, `id "${node.id}" does not match the folder name`);
+        this.expect(node.name, nodePath, 'missing field: name');
+
+        if (node.ref)
+        {
+            // A reference node only points at a node of another map: nothing else to check.
+            this.checkReference(nodePath, node.ref);
+        }
+        else
+        {
+            this.checkFields(nodePath, node, children);
+            this.checkSteps(nodePath, node, children);
+            this.checkLinks(nodePath, node, children);
+            this.checkAssets(nodePath, node);
+            this.checkEvents(nodePath, node);
+            this.checkTransitions(nodePath, node);
+        }
+
+        const files = this.collectFiles(node);
+        this.index.push({
+            p: nodePath,
+            id: node.id,
+            name: node.name,
+            title: node.title,
+            role: node.role,
+            kind: node.kind,
+            level: node.level,
+            language: node.language,
+            overview: node.overview,
+            view: node.view,
+            path: node.path,
+            line: node.line,
+            files: files.length > 0 ? files : undefined,
+            commit: node.commit,
+            scannedAt: node.scannedAt,
+            ref: node.ref,
+            closed: node.closed,
+            group: node.group,
+            facts: node.facts,
+            children,
+        });
+
+        for (const child of children)
+        {
+            const isName = typeof child === 'string' && SAFE_FOLDER_NAME.test(child);
+            const childFile = isName ? path.join(this.dir, nodePath, child, 'node.json') : '';
+            const childExists = isName && fs.existsSync(childFile);
+            if (childExists)
+            {
+                this.visit(`${nodePath}/${child}`);
+            }
+            else
+            {
+                this.error(nodePath, `missing child: ${child}`);
+            }
+        }
+    }
+
+    /** A map is a folder of .curious that holds a node.json. */
+    run()
+    {
+        if (!fs.existsSync(this.dir))
+        {
+            return;
+        }
+
+        for (const entry of fs.readdirSync(this.dir, { withFileTypes: true }))
+        {
+            const mapFile = path.join(this.dir, entry.name, 'node.json');
+            if (entry.isDirectory() && fs.existsSync(mapFile))
+            {
+                this.visit(entry.name);
+            }
+        }
+    }
+}
+
+/** Returns { errors: [{ p, msg }], index: [one entry per node] }. */
+export function validateProject(root, dir = curiousDir(root))
+{
+    const validator = new MapValidator(path.resolve(root), dir);
+    validator.run();
+    return { errors: validator.errors, index: validator.index };
+}
+
+function main()
+{
+    const root = projectRoot(process.argv[2]);
+    if (!fs.existsSync(curiousDir(root)))
+    {
+        console.error(`No .curious folder in ${root}: nothing to validate yet. Write a map first.`);
+        process.exit(1);
+    }
+
+    const { errors, index } = validateProject(root);
+    fs.writeFileSync(path.join(curiousDir(root), 'index.json'), JSON.stringify(index, null, 1));
+
+    for (const error of errors)
+    {
+        console.error(`✗ ${error.p}: ${error.msg}`);
+    }
+    console.log(errors.length > 0 ? `errors: ${errors.length}` : `nodes: ${index.length}, no errors`);
+    process.exit(errors.length > 0 ? 1 : 0);
+}
+
+if (isMain(import.meta.url))
+{
+    main();
+}
