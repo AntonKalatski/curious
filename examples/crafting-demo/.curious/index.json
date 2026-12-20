@@ -18,5 +18,26 @@
   ],
   "scannedAt": "2026-12-14",
   "children": []
+ },
+ {
+  "p": "crafting-sequence",
+  "id": "crafting-sequence",
+  "name": "Crafting Call Sequence",
+  "title": "Who calls whom during a craft click",
+  "role": "End-to-end call and return order from UI click through bench, inventory, and audio",
+  "kind": "code",
+  "level": 3,
+  "language": "en",
+  "view": "sequence",
+  "path": "Assets/Scripts/CraftingBench.cs",
+  "line": 7,
+  "files": [
+   "Assets/Scripts/CraftingBench.cs",
+   "Assets/Items/HealthPotion.asset",
+   "Assets/Scripts/CraftingScreen.cs",
+   "Assets/Scripts/Inventory.cs"
+  ],
+  "scannedAt": "2026-12-20",
+  "children": []
  }
 ]

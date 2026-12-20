@@ -8,26 +8,26 @@ import { t } from './i18n.js';
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const VALID_KINDS = new Set(['code', 'asset', 'package']);
-const PAD_X = 24;
+const PAD_X = 16;
 const PAD_Y = 20;
-const BOX_W = 168;
+const BOX_W = 144;
 const BOX_H = 56;
-const COL_GAP = 56;
+const COL_GAP = 28;
 const FIRST_ROW_OFFSET = 44;
-const ROW_STEP = 52;
-const SELF_LOOP_W = 44;
-const SELF_LOOP_H = 24;
-const FOOT_H = 36;
+const ROW_STEP = 50;
+const SELF_LOOP_W = 36;
+const SELF_LOOP_H = 22;
+const FOOT_H = 28;
 const ARROW_HEAD_LEN = 9;
 const ARROW_HEAD_W = 7;
-const MAX_NAME_CHARS = 20;
-const MAX_ROLE_CHARS = 24;
-const CHAR_PX = 7.4;
+const MAX_NAME_CHARS = 17;
+const MAX_ROLE_CHARS = 22;
+const CHAR_PX = 7.2;
 const MIN_LABEL_CHARS = 18;
 const MAX_LABEL_CHARS = 56;
-const SELF_LABEL_CHARS = 22;
-const MIN_RIGHT_MARGIN = 124;
-const MAX_RIGHT_MARGIN = 220;
+const SELF_LABEL_CHARS = 24;
+const MIN_RIGHT_MARGIN = 76;
+const MAX_RIGHT_MARGIN = 180;
 
 let nextInstanceId = 1;
 
@@ -63,8 +63,12 @@ function baseName(file)
     return String(file || '').split('/').pop();
 }
 
-function formatLocationLabel(file, line)
+function formatLocationLabel(file, line, fallbackPath)
 {
+    if (fallbackPath && file === fallbackPath)
+    {
+        return `:${line} ↗`;
+    }
     return `${baseName(file)}:${line} ↗`;
 }
 
@@ -262,9 +266,9 @@ function drawMessageRow(svg, message, index, layout)
 
     if (hasLocation)
     {
-        const locLabel = truncate(formatLocationLabel(file, message.line), 26);
+        const locLabel = truncate(formatLocationLabel(file, message.line, fallbackPath), 24);
         const locText = svgEl('text', {
-            x: totalWidth - 18,
+            x: totalWidth - 14,
             y: rowY + 3,
             'text-anchor': 'end',
             class: 'sequence-loc',
@@ -307,12 +311,12 @@ function measureRightMargin(participants, messages, fallbackPath)
         const file = message.path || fallbackPath;
         if (file && message.line)
         {
-            const length = Math.min(26, formatLocationLabel(file, message.line).length);
+            const length = Math.min(24, formatLocationLabel(file, message.line, fallbackPath).length);
             maxLocChars = Math.max(maxLocChars, length);
         }
     }
 
-    const locSpace = maxLocChars > 0 ? Math.ceil(maxLocChars * 7.2) + 28 : 48;
+    const locSpace = maxLocChars > 0 ? Math.ceil(maxLocChars * 7.2) + 24 : 36;
     const selfExtra = hasLastSelfLoop ? SELF_LOOP_W + 148 : 0;
     return Math.max(MIN_RIGHT_MARGIN, Math.min(MAX_RIGHT_MARGIN + selfExtra, locSpace + selfExtra));
 }
@@ -331,7 +335,7 @@ export function sequence(node, nodePath, ctx)
     const replyId = `seq-reply-${instanceId}`;
 
     const colStep = BOX_W + COL_GAP;
-    const leftMargin = PAD_X + 28; // space for step number badges
+    const leftMargin = PAD_X + 24; // space for step number badges
     const rightMargin = measureRightMargin(participants, messages, node.path);
     const bodyWidth = Math.max(1, participants.length) * BOX_W + Math.max(0, participants.length - 1) * COL_GAP;
     const totalWidth = leftMargin + bodyWidth + rightMargin;

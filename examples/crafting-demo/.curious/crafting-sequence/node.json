@@ -1,0 +1,122 @@
+{
+  "id": "crafting-sequence",
+  "language": "en",
+  "name": "Crafting Call Sequence",
+  "title": "Who calls whom during a craft click",
+  "role": "End-to-end call and return order from UI click through bench, inventory, and audio",
+  "summary": "Traces how a UI button click in CraftingScreen flows through CraftingBench (the focal orchestrator), checks and mutates Inventory, triggers CraftAudio, and returns the result back to the screen.",
+  "kind": "code",
+  "level": 3,
+  "view": "sequence",
+  "path": "Assets/Scripts/CraftingBench.cs",
+  "line": 7,
+  "pattern": "Check-then-commit orchestrator",
+  "context": "Triggered when the player clicks Craft with a recipeId (e.g. \"health_potion\").",
+  "participants": [
+    {
+      "id": "screen",
+      "name": "CraftingScreen",
+      "role": "UI button handler",
+      "kind": "code"
+    },
+    {
+      "id": "bench",
+      "name": "CraftingBench",
+      "role": "Transaction orchestrator",
+      "kind": "code",
+      "focal": true
+    },
+    {
+      "id": "inventory",
+      "name": "Inventory",
+      "role": "Owned item store",
+      "kind": "code"
+    },
+    {
+      "id": "audio",
+      "name": "CraftAudio",
+      "role": "Feedback SFX",
+      "kind": "asset"
+    }
+  ],
+  "messages": [
+    {
+      "from": "screen",
+      "to": "bench",
+      "text": "Craft(recipeId)",
+      "path": "Assets/Scripts/CraftingScreen.cs",
+      "line": 7,
+      "code": "_bench.Craft(recipeId);"
+    },
+    {
+      "from": "bench",
+      "to": "bench",
+      "text": "Find(recipeId)",
+      "path": "Assets/Scripts/CraftingBench.cs",
+      "line": 9,
+      "code": "var recipe = _recipes.Find(recipeId);"
+    },
+    {
+      "from": "bench",
+      "to": "inventory",
+      "text": "HasAll(recipe.Cost)",
+      "path": "Assets/Scripts/CraftingBench.cs",
+      "line": 10,
+      "code": "if (!_inventory.HasAll(recipe.Cost)) return false;"
+    },
+    {
+      "from": "inventory",
+      "to": "bench",
+      "text": "true (has items)",
+      "reply": true,
+      "path": "Assets/Scripts/Inventory.cs",
+      "line": 3,
+      "code": "public bool HasAll(Cost[] cost) { return true; }"
+    },
+    {
+      "from": "bench",
+      "to": "inventory",
+      "text": "Consume(recipe.Cost)",
+      "path": "Assets/Scripts/CraftingBench.cs",
+      "line": 11,
+      "code": "_inventory.Consume(recipe.Cost);"
+    },
+    {
+      "from": "bench",
+      "to": "inventory",
+      "text": "Add(recipe.Output)",
+      "path": "Assets/Scripts/CraftingBench.cs",
+      "line": 12,
+      "code": "_inventory.Add(recipe.Output);"
+    },
+    {
+      "from": "bench",
+      "to": "audio",
+      "text": "PlaySuccess()",
+      "path": "Assets/Scripts/CraftingBench.cs",
+      "line": 13,
+      "code": "_audio.PlaySuccess();"
+    },
+    {
+      "from": "bench",
+      "to": "screen",
+      "text": "return true",
+      "reply": true,
+      "path": "Assets/Scripts/CraftingBench.cs",
+      "line": 14,
+      "code": "return true;"
+    }
+  ],
+  "why": "Keeping CraftingBench as the single focal coordinator prevents CraftingScreen from touching Inventory or audio directly.",
+  "breaksIf": [
+    "CraftingScreen mutates Inventory directly: cost validation and audio feedback drift out of sync",
+    "PlaySuccess() runs before Consume(): players hear success feedback even when crafting fails"
+  ],
+  "assets": [
+    {
+      "path": "Assets/Items/HealthPotion.asset",
+      "role": "Crafted ScriptableObject item added to Inventory"
+    }
+  ],
+  "scannedAt": "2026-12-20"
+}

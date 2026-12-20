@@ -4,7 +4,9 @@ An AI coding agent skill that builds readable architecture diagrams and line-lin
 
 The agent draws the map; you walk it yourself — no black boxes.
 
-![Curious viewer showing a crafting walkthrough](docs/images/demo-crafting.png)
+![Curious viewer showing a crafting walkthrough in dark Amethyst theme](docs/images/demo-crafting.png)
+
+![Curious sequence diagram with focal highlight in light Paper theme](docs/images/demo-sequence-paper.png)
 
 Try the included demo right now (no AI agent needed):
 
