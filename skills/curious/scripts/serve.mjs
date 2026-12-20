@@ -12,6 +12,7 @@ import {
     curiousDir, inside, readJson, isMain, projectRoot, readLines, samePath, fileHashAsync,
 } from './lib.mjs';
 import { validateProject } from './validate.mjs';
+import { exportHtml } from './export-html.mjs';
 import { editorCommand, revealCommand } from './editor.mjs';
 
 const execFileAsync = promisify(execFile);
@@ -35,6 +36,7 @@ const PROBE_TIMEOUT_MS = 400;
 const SERVER_STATE_FILE = '.server.json';
 const OWN_HOST = /^(127\.0\.0\.1|localhost)(:\d+)?$/;
 const COMMIT_HASH = /^[0-9a-f]{7,40}$/;
+const SAFE_MAP_NAME = /^[\w.-]+$/;
 
 function sendJson(response, status, body)
 {
@@ -368,6 +370,9 @@ class Viewer
             case '/api/identity':
                 sendJson(response, 200, { app: 'curious', root: this.root, pid: process.pid });
                 break;
+            case '/api/export-html':
+                this.sendHtmlExport(query, response);
+                break;
             case '/api/live':
                 this.openLiveConnection(request, response);
                 break;
@@ -407,6 +412,33 @@ class Viewer
 
         const { unityRoot, types, assemblies, packages } = readJson(file);
         sendJson(response, 200, { unityRoot, types, assemblies, packages });
+    }
+
+    /** Standalone single-file HTML export for one map. */
+    sendHtmlExport(query, response)
+    {
+        const map = query.get('map') || '';
+        const node = query.get('node') || map;
+        const theme = query.get('theme') || '';
+        if (!SAFE_MAP_NAME.test(map))
+        {
+            refuse(response, 400, 'invalid map name');
+            return;
+        }
+        const mapFile = inside(this.dir, path.join(map, 'node.json'));
+        if (!mapFile || !fs.existsSync(mapFile))
+        {
+            refuse(response, 404, 'map not found');
+            return;
+        }
+        const html = exportHtml(this.root, map, { initialHash: node, theme });
+        const stem = `${path.basename(this.root)}-${map}`.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'curious-map';
+        response.writeHead(200, {
+            'content-type': 'text/html; charset=utf-8',
+            'content-disposition': `attachment; filename="${stem}.html"`,
+            'cache-control': 'no-store',
+        });
+        response.end(html);
     }
 
     /** Lines of a project file, for the "code" view. */

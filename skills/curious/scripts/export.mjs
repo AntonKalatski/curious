@@ -160,6 +160,33 @@ class MarkdownExport
         this.addList(this.label('export.transitions'), transitions);
     }
 
+    addSequence(node)
+    {
+        const participantList = (node.participants || []).filter(item => Boolean(item) && Boolean(item.id));
+        const names = new Map(participantList.map(item => [item.id, item.name]));
+        const participants = participantList.map(item => named(item.name, item.role));
+        const messages = (node.messages || [])
+            .filter(message => Boolean(message?.from) && Boolean(message?.to))
+            .map((message, index) =>
+            {
+                const fromName = names.get(message.from) || message.from;
+                const toName = names.get(message.to) || message.to;
+                const arrow = message.reply ? '⇢' : '→';
+                const file = message.line ? message.path || node.path : null;
+                return `${index + 1}. \`${fromName}\` ${arrow} \`${toName}\`: ${message.text}${location(file, message.line)}`;
+            });
+        this.addList(this.label('export.participants'), participants);
+        if (messages.length > 0)
+        {
+            this.add(`**${this.label('export.messages')}**`, '');
+            for (const line of messages)
+            {
+                this.add(line);
+            }
+            this.add('');
+        }
+    }
+
     /** One node as a heading with its sections, then its children one level deeper. */
     addNode(nodePath, depth)
     {
@@ -190,6 +217,7 @@ class MarkdownExport
         this.addList(this.label('panel.data'), (node.data || []).map(item => named(`${item.name}: ${item.type}`, item.why)));
         this.addEvents(node);
         this.addStates(node);
+        this.addSequence(node);
 
         if (node.why)
         {

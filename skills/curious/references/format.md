@@ -8,7 +8,7 @@ Read this before writing a node. A complete level 3 node to copy is in `assets/n
 - [`config.json`](#configjson)
 - [`node.json`](#nodejson): every field, by level
 - [A step](#a-step)
-- [The `flow` view](#the-flow-view), [`parts`](#the-parts-view), [`events`](#the-events-view), [`states`](#the-states-view), [`stack`](#the-stack-view)
+- [The `flow` view](#the-flow-view), [`sequence`](#the-sequence-view), [`parts`](#the-parts-view), [`events`](#the-events-view), [`states`](#the-states-view), [`stack`](#the-stack-view)
 - [What the validator checks](#what-the-validator-checks)
 
 ## Folder layout
@@ -58,7 +58,8 @@ Paths (`path`) are relative to the repository root, with `/`.
 | `level` | always | `1`, `2` or `3`: the level it is explained at |
 | `path`, `line` | if any | where it lives |
 | `pattern` | if any | what the technique is called |
-| `view` | with children or a diagram | `flow`, `parts`, `events`, `states`, `stack` |
+| `view` | with children or a diagram | `flow`, `sequence`, `parts`, `events`, `states`, `stack` |
+| `focal` | optional | `true` on 1–2 key nodes per diagram (entry point, main orchestrator, bottleneck) to give them editorial accent |
 | `children` | with children | child ids in order; each has its own folder |
 | `steps` | 2+ | steps in order, see below |
 | `assets` | 2+ | `[{ "path", "role" }]` |
@@ -96,7 +97,26 @@ Paths (`path`) are relative to the repository root, with `/`.
 
 ### The `flow` view
 
-Needs `steps`. The node is whoever drives the process; it is drawn as a frame, the steps as cards from left to right. `codeRange: [10, 17]` sets which lines the "code" view shows; without it the range runs from the first step to the last.
+Needs `steps`. The node is whoever drives the process; it is drawn as a frame, the steps as cards top to bottom. `codeRange: [10, 17]` sets which lines the "code" view shows; without it the range runs from the first step to the last.
+
+### The `sequence` view
+
+Needs `participants` and `messages`. Use when 2–5 classes or services exchange calls back and forth.
+
+```json
+"participants": [
+  { "id": "ui", "name": "CraftingScreen", "role": "Handles click", "kind": "code", "focal": true },
+  { "id": "bench", "name": "CraftingBench", "role": "Runs crafting", "kind": "code" },
+  { "id": "inv", "name": "Inventory", "role": "Stores items", "kind": "code" }
+],
+"messages": [
+  { "from": "ui", "to": "bench", "text": "Craft(recipeId)", "path": "Assets/Scripts/CraftingScreen.cs", "line": 14 },
+  { "from": "bench", "to": "inv", "text": "HasAll(recipe.cost)", "path": "Assets/Scripts/CraftingBench.cs", "line": 10 },
+  { "from": "inv", "to": "bench", "text": "true / false", "reply": true }
+]
+```
+
+Set `"reply": true` on return/response arrows to draw them dashed. Aim for at most 5 participants and 14 messages.
 
 ### The `parts` view
 
@@ -117,9 +137,11 @@ Set `"ordered": true` inside `events` when the listeners are called in a defined
 ### The `states` view
 
 ```json
-"states": [{ "name": "Build", "role": "The player places units" }],
+"states": [{ "name": "Build", "role": "The player places units", "focal": true }],
 "transitions": [{ "from": "Build", "to": "Fight", "on": "StartFight() is called", "path": "...", "line": 9 }]
 ```
+
+Transitions between distinct states are drawn as routed SVG arrows with trigger labels; self-transitions (`from === to`) render as a loop badge inside the state card.
 
 ### The `stack` view
 
@@ -131,5 +153,6 @@ Needs `children`. It has no diagram of its own: the children's diagrams are show
 - every child has a folder, `ref` points to an existing node;
 - every `path` exists inside the project, `line` is not past the end of the file;
 - a step's `code` is on the given line, verbatim;
-- the view has its data (`steps`, `events`, `states`, `children`);
-- at level 3 a node with steps has `why` and `breaksIf`.
+- the view has its data (`steps`, `participants`/`messages`, `events`, `states`, `children`);
+- at level 3 a node with steps has `why` and `breaksIf`;
+- non-fatal density warnings when a diagram exceeds editorial limits (> 9 `parts` children, > 12 `links` or `flow` steps, > 5 `sequence` participants, or > 2 `focal` nodes).

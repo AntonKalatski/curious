@@ -1,8 +1,10 @@
 // The header: a "back" button, breadcrumbs (project › map › node › node), view/export controls and the theme switch.
 import { create } from './dom.js';
+import * as api from './api.js';
 import { t } from './i18n.js';
 import { themeSwitch } from './theme.js';
 import { downloadSvg, downloadPng } from './export-image.js';
+import { toast } from './open.js';
 import { searchButton } from './search.js';
 
 const WIDE_STORAGE_KEY = 'curious-wide';
@@ -42,6 +44,41 @@ function fileStem(project, nodePath)
     return raw.replace(/[^\w.-]+/g, '-').replace(/^-+|-+$/g, '') || 'curious-diagram';
 }
 
+async function downloadHtml(project, nodePath)
+{
+    const mapName = nodePath.split('/')[0];
+    const theme = document.documentElement.dataset.theme || '';
+    const params = new globalThis.URLSearchParams({ map: mapName, node: nodePath });
+    if (theme)
+    {
+        params.set('theme', theme);
+    }
+
+    try
+    {
+        const response = await fetch(`/api/export-html?${params.toString()}`);
+        if (!response.ok)
+        {
+            toast(t('open.failed', `${mapName}.html`));
+            return;
+        }
+        const html = await response.text();
+        const blob = new globalThis.Blob([html], { type: 'text/html;charset=utf-8' });
+        const url = globalThis.URL.createObjectURL(blob);
+        const anchor = document.createElement('a');
+        anchor.href = url;
+        anchor.download = `${fileStem(project, mapName)}.html`;
+        document.body.append(anchor);
+        anchor.click();
+        anchor.remove();
+        setTimeout(() => globalThis.URL.revokeObjectURL(url), 1000);
+    }
+    catch
+    {
+        toast(t('open.failed', `${mapName}.html`));
+    }
+}
+
 function headerActions(project, nodePath, ctx)
 {
     const isDiagramPage = Boolean(nodePath);
@@ -68,6 +105,16 @@ function headerActions(project, nodePath, ctx)
         }, 'PNG');
 
         controls.push(wideButton, svgButton, pngButton);
+
+        if (!api.isStatic())
+        {
+            const htmlButton = create('button', {
+                class: 'nav-btn',
+                title: t('nav.exportHtml'),
+                onclick: () => downloadHtml(project, nodePath),
+            }, 'HTML');
+            controls.push(htmlButton);
+        }
     }
 
     controls.push(themeSwitch());

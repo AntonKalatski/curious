@@ -95,7 +95,12 @@ function arrowKind(link, focus)
  */
 export function withLinks(row, cards, links, options = {})
 {
-    const { nodePath, ctx } = options;
+    const {
+        nodePath,
+        ctx,
+        idleLimit = IDLE_ARROWS,
+        showIdleLabels = false,
+    } = options;
     const layer = svg('svg');
     const wrap = create('div', { class: 'linked' }, row);
     wrap.append(layer);
@@ -125,7 +130,8 @@ export function withLinks(row, cards, links, options = {})
             class: kind === 'plain' ? '' : kind,
         }));
 
-        const hasLabel = kind !== 'plain' && Boolean(link.label);
+        const shouldShowLabel = kind !== 'plain' || showIdleLabels;
+        const hasLabel = shouldShowLabel && Boolean(link.label);
         if (hasLabel)
         {
             const text = svg('text', {
@@ -145,7 +151,7 @@ export function withLinks(row, cards, links, options = {})
         // Nothing focused: the strongest few. A card hovered or selected: all of its arrows and only them.
         const shown = focus
             ? links.filter(link => link.from === focus || link.to === focus)
-            : links.slice(0, IDLE_ARROWS);
+            : links.slice(0, idleLimit);
 
         // The label stands at the far end of the arrow, away from the focused card.
         const arrows = shown.map(link =>

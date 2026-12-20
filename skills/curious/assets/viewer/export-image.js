@@ -110,6 +110,26 @@ function buildDefs(colors)
         marker.append(el('path', { d: 'M0 0 L10 4 L0 8 z', fill: color }));
         defs.append(marker);
     }
+
+    const seqVariants = [
+        ['seq-call', colors.accent],
+        ['seq-reply', colors.text2],
+    ];
+    for (const [id, fill] of seqVariants)
+    {
+        const marker = el('marker', {
+            id,
+            markerUnits: 'userSpaceOnUse',
+            viewBox: '0 0 9 7',
+            markerWidth: 9,
+            markerHeight: 7,
+            refX: 8.5,
+            refY: 3.5,
+            orient: 'auto',
+        });
+        marker.append(el('path', { d: 'M0 0 L9 3.5 L0 7 z', fill }));
+        defs.append(marker);
+    }
     return defs;
 }
 
@@ -171,6 +191,10 @@ function drawFrame(root, frame, base, colors, fonts)
 
 function cardAccentColor(cardEl, colors)
 {
+    if (cardEl.classList.contains('focal'))
+    {
+        return colors.focal;
+    }
     if (cardEl.classList.contains('kind-code'))
     {
         return colors.code;
@@ -189,7 +213,17 @@ function drawCard(root, cardEl, base, colors, fonts)
     const y = rect.y - base.y + EXPORT_PADDING;
     const isPackage = cardEl.classList.contains('kind-package');
     const isTodo = cardEl.classList.contains('todo');
+    const isFocal = cardEl.classList.contains('focal');
     const accent = cardAccentColor(cardEl, colors);
+    let fill = colors.surface;
+    if (isFocal)
+    {
+        fill = colors.focalTint;
+    }
+    else if (isPackage)
+    {
+        fill = colors.surface2;
+    }
 
     root.append(el('rect', {
         x,
@@ -197,8 +231,8 @@ function drawCard(root, cardEl, base, colors, fonts)
         width: rect.width,
         height: rect.height,
         rx: 8,
-        fill: isPackage ? colors.surface2 : colors.surface,
-        stroke: colors.lineStrong,
+        fill,
+        stroke: isFocal ? colors.focal : colors.lineStrong,
         'stroke-width': 1,
         'stroke-dasharray': isPackage || isTodo ? '5 4' : '',
     }));
@@ -316,9 +350,11 @@ function drawArrows(root, schemaEl, base, colors, fonts)
             }));
         }
 
+        const isTintedFrame = Boolean(overlay.closest('.frame.tint'));
+        const haloColor = isTintedFrame ? colors.codeTint : colors.surface;
         for (const textEl of overlay.querySelectorAll('text'))
         {
-            const fill = arrowColor(textEl, colors, colors.text);
+            const fill = arrowColor(textEl, colors, colors.text2);
             group.append(el('text', {
                 x: textEl.getAttribute('x'),
                 y: textEl.getAttribute('y'),
@@ -328,7 +364,7 @@ function drawArrows(root, schemaEl, base, colors, fonts)
                 'font-size': 11,
                 'font-weight': 600,
                 'paint-order': 'stroke',
-                stroke: colors.codeTint,
+                stroke: haloColor,
                 'stroke-width': 5,
                 'stroke-linejoin': 'round',
             }, textEl.textContent));
@@ -469,7 +505,168 @@ function drawSignals(root, schemaEl, base, colors, fonts)
     }
 }
 
-/** Serializes the visible #schema element into a self-contained dark-themed SVG string. */
+function sequenceStripeColor(stripe, colors)
+{
+    if (stripe.classList.contains('focal'))
+    {
+        return colors.focal;
+    }
+    if (stripe.classList.contains('kind-asset'))
+    {
+        return colors.asset;
+    }
+    if (stripe.classList.contains('kind-package'))
+    {
+        return colors.lineStrong;
+    }
+    return colors.code;
+}
+
+function drawSequences(root, schemaEl, base, colors, fonts)
+{
+    for (const seqSvg of schemaEl.querySelectorAll('.sequence-svg'))
+    {
+        const rect = seqSvg.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0)
+        {
+            continue;
+        }
+        const dx = rect.x - base.x + EXPORT_PADDING;
+        const dy = rect.y - base.y + EXPORT_PADDING;
+        const vbWidth = seqSvg.viewBox?.baseVal?.width || rect.width;
+        const vbHeight = seqSvg.viewBox?.baseVal?.height || rect.height;
+        const scaleX = vbWidth > 0 ? rect.width / vbWidth : 1;
+        const scaleY = vbHeight > 0 ? rect.height / vbHeight : 1;
+        const transform = Math.abs(scaleX - 1) > 0.01 || Math.abs(scaleY - 1) > 0.01
+            ? `translate(${dx}, ${dy}) scale(${scaleX}, ${scaleY})`
+            : `translate(${dx}, ${dy})`;
+        const group = el('g', { transform });
+
+        for (const lineEl of seqSvg.querySelectorAll('.sequence-lifeline'))
+        {
+            group.append(el('line', {
+                x1: lineEl.getAttribute('x1'),
+                y1: lineEl.getAttribute('y1'),
+                x2: lineEl.getAttribute('x2'),
+                y2: lineEl.getAttribute('y2'),
+                stroke: colors.lineStrong,
+                'stroke-width': 1,
+                'stroke-dasharray': '4 4',
+            }));
+        }
+
+        for (const boxEl of seqSvg.querySelectorAll('.sequence-box'))
+        {
+            const isFocal = boxEl.classList.contains('focal');
+            group.append(el('rect', {
+                x: boxEl.getAttribute('x'),
+                y: boxEl.getAttribute('y'),
+                width: boxEl.getAttribute('width'),
+                height: boxEl.getAttribute('height'),
+                rx: boxEl.getAttribute('rx') || 8,
+                fill: isFocal ? colors.focalTint : colors.surface,
+                stroke: isFocal ? colors.focal : colors.lineStrong,
+                'stroke-width': 1,
+            }));
+        }
+
+        for (const stripeEl of seqSvg.querySelectorAll('.sequence-stripe'))
+        {
+            group.append(el('rect', {
+                x: stripeEl.getAttribute('x'),
+                y: stripeEl.getAttribute('y'),
+                width: stripeEl.getAttribute('width'),
+                height: stripeEl.getAttribute('height'),
+                rx: stripeEl.getAttribute('rx') || 1.5,
+                fill: sequenceStripeColor(stripeEl, colors),
+            }));
+        }
+
+        for (const pathEl of seqSvg.querySelectorAll('.sequence-arrow'))
+        {
+            const isReply = pathEl.classList.contains('reply');
+            group.append(el('path', {
+                d: pathEl.getAttribute('d'),
+                fill: 'none',
+                stroke: isReply ? colors.text2 : colors.accent,
+                'stroke-width': 1.5,
+                'stroke-dasharray': isReply ? '5 4' : '',
+                'marker-end': isReply ? 'url(#seq-reply)' : 'url(#seq-call)',
+            }));
+        }
+
+        for (const badge of seqSvg.querySelectorAll('.sequence-badge'))
+        {
+            group.append(el('circle', {
+                cx: badge.getAttribute('cx'),
+                cy: badge.getAttribute('cy'),
+                r: badge.getAttribute('r'),
+                fill: colors.codeTint,
+                stroke: colors.lineStrong,
+                'stroke-width': 1,
+            }));
+        }
+
+        for (const textEl of seqSvg.querySelectorAll('text'))
+        {
+            const isName = textEl.classList.contains('sequence-name');
+            const isRole = textEl.classList.contains('sequence-role');
+            const isBadge = textEl.classList.contains('sequence-badge-text');
+            const isLoc = textEl.classList.contains('sequence-loc');
+            const isReply = textEl.classList.contains('reply');
+
+            let fill = colors.text;
+            let fontFamily = fonts.sans;
+            let fontSize = 12;
+            let fontWeight = 500;
+            if (isName)
+            {
+                fontFamily = fonts.mono;
+                fontSize = 13;
+                fontWeight = 600;
+            }
+            else if (isRole || isReply)
+            {
+                fill = colors.text2;
+                fontSize = isRole ? 11 : 12;
+                fontWeight = 400;
+            }
+            else if (isBadge)
+            {
+                fill = colors.code;
+                fontSize = 11;
+                fontWeight = 600;
+            }
+            else if (isLoc)
+            {
+                fill = colors.accent;
+                fontFamily = fonts.mono;
+                fontSize = 11;
+            }
+
+            const attrs = {
+                x: textEl.getAttribute('x'),
+                y: textEl.getAttribute('y'),
+                'text-anchor': textEl.getAttribute('text-anchor'),
+                fill,
+                'font-family': fontFamily,
+                'font-size': fontSize,
+                'font-weight': fontWeight,
+            };
+            if (textEl.classList.contains('sequence-label'))
+            {
+                attrs['paint-order'] = 'stroke';
+                attrs.stroke = colors.surface;
+                attrs['stroke-width'] = 4;
+                attrs['stroke-linejoin'] = 'round';
+            }
+            group.append(el('text', attrs, textEl.textContent));
+        }
+        root.append(group);
+    }
+}
+
+/** Serializes the visible #schema element into a self-contained SVG string using active theme colors. */
 export function buildDiagramSvg(schemaEl)
 {
     const base = schemaEl.getBoundingClientRect();
@@ -486,6 +683,8 @@ export function buildDiagramSvg(schemaEl)
         line: cssVar('--line'),
         lineStrong: cssVar('--line-strong'),
         accent: cssVar('--accent'),
+        focal: cssVar('--focal'),
+        focalTint: cssVar('--focal-tint'),
         code: cssVar('--code'),
         codeTint: cssVar('--code-tint'),
         asset: cssVar('--asset'),
@@ -512,6 +711,7 @@ export function buildDiagramSvg(schemaEl)
     drawEntryBlocks(root, schemaEl, base, colors, fonts);
     drawCodeBlocks(root, schemaEl, base, colors, fonts);
     drawSignals(root, schemaEl, base, colors, fonts);
+    drawSequences(root, schemaEl, base, colors, fonts);
     for (const cardEl of schemaEl.querySelectorAll('.card'))
     {
         drawCard(root, cardEl, base, colors, fonts);

@@ -79,18 +79,27 @@ Builds a cheap level-1 architecture map: subsystems as cards, dependency arrows 
 
 Expands a closed package or upgrades an existing node in place from overview → system → under the hood. The open browser page live-reloads automatically.
 
-### 6. Export a map for a PR or ticket
+### 6. Export a map for a PR, ticket, or colleague
+
+Markdown:
 
 ```bash
 node curious/skills/curious/scripts/export.mjs crafting path/to/project crafting.md
 ```
 
+Or one self-contained offline HTML file (opens by double-clicking, no server needed):
+
+```bash
+node curious/skills/curious/scripts/export-html.mjs crafting path/to/project crafting.html
+```
+
 ## Viewer Highlights
 
-- **4 diagram kinds:** step-by-step `flow`, module `parts` with dependency arrows, `events` (publishers → signal → listeners), and `states`.
+- **5 diagram kinds:** step-by-step `flow`, lifeline `sequence`, module `parts` with dependency arrows, `events` (publishers → signal → listeners), and `states` with routed transition arrows.
+- **Editorial clarity:** flat 4px-grid cards without drop shadows, `focal` highlighting for 1–2 key nodes per diagram, and soft complexity budgets in `validate.mjs`.
 - **Clean navigation:** click a card to pin its incoming (green) and outgoing (blue) arrows, toggle **wide diagram mode**, or jump anywhere with **`⌘K` / `Ctrl+K` / `/`**.
 - **One-click IDE jump:** clicking any `File.cs:42` link opens your Unity script editor (Rider, VS Code, Cursor, Windsurf, Visual Studio, Zed, Sublime Text) at that exact line.
-- **Export & themes:** 4 dark themes, 8 UI languages, and standalone **SVG / PNG** diagram export right from the header.
+- **Export & themes:** 4 dark themes + light editorial **Paper** theme (WCAG-checked), 8 UI languages, and one-click **SVG / PNG / standalone HTML** export right from the header.
 
 ## Advanced & FAQ
 

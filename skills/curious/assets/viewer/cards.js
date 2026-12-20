@@ -184,6 +184,10 @@ function cardClasses(entry, target, ctx, wide)
     {
         classes.push('wide');
     }
+    if (entry?.focal)
+    {
+        classes.push('focal');
+    }
     if (isPlaceholder(entry))
     {
         classes.push('todo');

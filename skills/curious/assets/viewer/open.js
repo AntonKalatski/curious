@@ -37,6 +37,21 @@ export function toast(message)
 
 async function openFile(file, line, mode)
 {
+    if (api.isStatic())
+    {
+        const target = line ? `${file}:${line}` : file;
+        try
+        {
+            await navigator.clipboard.writeText(target);
+            toast(t('open.copiedPath', target));
+        }
+        catch
+        {
+            toast(target);
+        }
+        return;
+    }
+
     let isOpened = false;
     try
     {

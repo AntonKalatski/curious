@@ -5,6 +5,7 @@ export default {
     'view.parts': 'What it is made of: what sits inside',
     'view.events': 'Events: who publishes the signal and who listens',
     'view.states': 'States: from which to which, and on what occasion',
+    'view.sequence': 'Sequence: who calls whom, top to bottom',
     'view.links': 'An arrow means "uses". The strongest links are shown; point at a card to see all of its own',
     'overview.note': 'This is an overview: the parts are named, not explained, so the scan stayed cheap. To see inside a part, press "Want to know more?" on its card and paste the copied request into your agent. This page updates by itself when the agent is done.',
 
@@ -13,6 +14,7 @@ export default {
     'legend.asset': 'asset',
     'legend.package': 'package, not expanded',
     'legend.todo': 'not explained yet',
+    'legend.focal': 'key node',
     'legend.uses': 'uses',
     'legend.usedBy': 'used by',
     'search.button': 'Search',
@@ -25,10 +27,12 @@ export default {
     'nav.panel': '⤡ show panel',
     'nav.exportSvg': 'Export diagram as SVG',
     'nav.exportPng': 'Export diagram as PNG',
+    'nav.exportHtml': 'Export standalone HTML file',
     'theme.amethyst': 'Theme: Amethyst',
     'theme.graphite': 'Theme: Graphite',
     'theme.indigo': 'Theme: Indigo',
     'theme.dusk': 'Theme: Dusk',
+    'theme.paper': 'Theme: Paper (light)',
 
     // Diagrams
     'flow.scheme': 'diagram',
@@ -52,6 +56,7 @@ export default {
     'open.revealHint': 'Show in folder: {0}',
     'open.show': 'show',
     'open.failed': 'Could not open {0}',
+    'open.copiedPath': 'Copied path: {0}',
     'copy.hint': 'Copy: {0}',
     'copy.done': 'Copied. Paste it into your agent',
     'cmd.deeper': 'deeper',
@@ -62,6 +67,8 @@ export default {
     'panel.pattern': 'Known as',
     'panel.context': 'Context',
     'panel.steps': 'Step by step',
+    'panel.participants': 'Participants',
+    'panel.messages': 'Calls in order',
     'panel.examples': 'On a live example',
     'panel.step': 'Step {0}',
     'panel.data': 'Data',
@@ -103,4 +110,6 @@ export default {
     'export.listens': 'Listens to {0}',
     'export.states': 'States',
     'export.transitions': 'Transitions',
+    'export.participants': 'Participants',
+    'export.messages': 'Sequence',
 };

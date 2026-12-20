@@ -343,9 +343,14 @@ function footText(node)
 
 async function start()
 {
-    applyTheme();
+    const embedded = globalThis.__CURIOUS_SNAPSHOT__;
+    applyTheme(embedded?.theme || undefined);
     applyWideMode();
     installSearchShortcut(ctx);
+    if (embedded?.initialHash && !location.hash)
+    {
+        window.history.replaceState(null, '', `#${encodeURIComponent(embedded.initialHash)}`);
+    }
     window.addEventListener('hashchange', route);
     onChange(load);
 

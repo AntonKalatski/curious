@@ -59,7 +59,8 @@ Choose one diagram kind per node. Within one diagram an arrow has one meaning.
 
 | Kind | Answers | Use for |
 | --- | --- | --- |
-| `flow` | what happens step by step | a method or scenario that something drives |
+| `flow` | what happens step by step | a method or scenario driven by one controller |
+| `sequence` | who calls whom and returns what, in order | a back-and-forth exchange across 2–5 classes or services |
 | `parts` | what sits inside; with `links`, who uses whom | an object with parts, a system with subsystems |
 | `events` | who publishes and who listens | a signal, an event, a bus |
 | `states` | from which state to which, and why | a state machine, stages, phases |
@@ -93,7 +94,7 @@ Build the map in this order:
 9. Write `why` as the reason it is built this way, and `breaksIf` as what breaks when it is changed or misused.
 10. Write `pattern` as the common name of the technique ("object pool"). One line, no links.
 11. Keep packages closed: `kind: "package"`, `closed: true`, what goes in and what comes out. Go inside only on "deeper"; sources are at the `source` path in the package index.
-12. Group large sets: `group` with a count, a unit and three examples. Never draw a hundred cards.
+12. Group large sets and respect diagram density: `group` with a count, a unit and three examples — never draw a hundred cards. Keep every diagram scannable: aim for at most 9 nodes and 12 arrows in `parts`, at most 12 steps in `flow`, at most 9 states and 14 transitions in `states`, at most 5 participants and 14 messages in `sequence` (mark return arrows with `reply: true`), and mark at most 1–2 key nodes with `focal: true` (entry point, orchestrator, or bottleneck) so focus stands out. If a diagram exceeds these limits, group or split it into child maps.
 13. Take asset links only from the index (`scripts`, `shaders`). Never guess them.
 14. Record oddities (dead code, duplication, a suspicious spot) as one line each in `.curious/later.md` with path and line.
 15. Write every text field of a map in the chosen language, never mixed, and record it as `language` in the map's root `node.json`.
@@ -104,7 +105,7 @@ Build the map in this order:
 2. Start the viewer as a background daemon (non-blocking): `node "<skill-dir>/scripts/serve.mjs" "<project>"`. It prints the address (and if a viewer for this project is already running, it prints the existing address and exits immediately). If the environment blocks local servers, report the `.curious/<map>/` path and offer Markdown export.
 3. Reply briefly: what was explained, the link `http://127.0.0.1:<port>/#<map>`, what went to `later.md`, and two or three places to dig next.
 
-On request, export a map to Markdown: `node "<skill-dir>/scripts/export.mjs" <map> "<project>" [file.md]`.
+On request, export a map to Markdown: `node "<skill-dir>/scripts/export.mjs" <map> "<project>" [file.md]`, or to one self-contained offline HTML file: `node "<skill-dir>/scripts/export-html.mjs" <map> "<project>" [file.html]`.
 
 ## Boundaries
 

@@ -5,10 +5,11 @@ import { flow } from './flow.js';
 import { parts, leaf } from './parts.js';
 import { events } from './events.js';
 import { states } from './states.js';
+import { sequence } from './sequence.js';
 import { t } from './i18n.js';
 
 // Diagram kind -> the function that draws it. "stack" has no drawing of its own, see renderView.
-const VIEWS = { flow, parts, events, states };
+const VIEWS = { flow, parts, events, states, sequence };
 
 async function renderChild(parentPath, id, ctx, trail)
 {
@@ -62,6 +63,7 @@ export function legend()
     return create('div', { class: 'legend' },
         legendItem(create('i', { style: 'background:var(--code)' }), t('legend.code')),
         legendItem(create('i', { style: 'background:var(--asset)' }), t('legend.asset')),
+        legendItem(create('i', { style: 'background:var(--focal)' }), t('legend.focal')),
         legendItem(create('i', { class: 'box' }), t('legend.package')),
         legendItem(create('i', { class: 'box', style: 'border-radius:0' }), t('legend.todo')),
         legendItem(create('i', { class: 'arrow out' }, '→'), t('legend.uses')),

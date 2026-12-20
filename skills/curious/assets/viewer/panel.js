@@ -5,7 +5,7 @@ import { locLink, lineLink, revealLink, copyCommand } from './open.js';
 import { t } from './i18n.js';
 import { isPlaceholder, deeperCommand } from './cards.js';
 
-const OPEN_BY_DEFAULT = new Set(['calledBy', 'context', 'steps', 'group']);
+const OPEN_BY_DEFAULT = new Set(['calledBy', 'context', 'steps', 'messages', 'group']);
 const SMALL_TEXT = 'font-size:var(--size-xs)';
 const LAST_LEVEL = 3;
 
@@ -18,6 +18,30 @@ function isEmpty(content)
     return !content;
 }
 
+function readStored(key)
+{
+    try
+    {
+        return localStorage.getItem(key);
+    }
+    catch
+    {
+        return null;
+    }
+}
+
+function writeStored(key, value)
+{
+    try
+    {
+        localStorage.setItem(key, value);
+    }
+    catch
+    {
+        // Storage unavailable: keep fold state for this session only.
+    }
+}
+
 /** A foldable section. Returns null when there is nothing to show. */
 function section(key, content)
 {
@@ -27,13 +51,13 @@ function section(key, content)
     }
 
     const storageKey = `curious.section.${key}`;
-    const saved = localStorage.getItem(storageKey);
+    const saved = readStored(storageKey);
     const isOpen = saved === null ? OPEN_BY_DEFAULT.has(key) : saved === '1';
 
     const details = create('details', { open: isOpen },
         create('summary', {}, t(`panel.${key}`)),
         create('div', {}, content));
-    details.addEventListener('toggle', () => localStorage.setItem(storageKey, details.open ? '1' : '0'));
+    details.addEventListener('toggle', () => writeStored(storageKey, details.open ? '1' : '0'));
     return details;
 }
 
@@ -52,6 +76,16 @@ function stepRow(step, index, node)
     return create('div', { class: 'step' },
         create('span', {}, `${index + 1}. `, performer, step.text),
         lineLink(step.path || node.path, step.line));
+}
+
+function messageRow(message, index, participantNames, node)
+{
+    const fromName = participantNames.get(message.from) || message.from;
+    const toName = participantNames.get(message.to) || message.to;
+    const arrow = message.reply ? '⇢' : '→';
+    return create('div', { class: 'step' },
+        create('span', {}, `${index + 1}. `, create('span', { class: 'mono muted' }, `${fromName} ${arrow} ${toName}: `), message.text),
+        lineLink(message.path || node.path, message.line));
 }
 
 /** The step's line of code, then the same line with real values. */
@@ -133,6 +167,10 @@ export function panel(node, nodePath, ctx)
     {
         return namedItem(caller.name, caller.role, lineLink(caller.path, caller.line));
     });
+    const participantList = Array.isArray(node.participants) ? node.participants : [];
+    const participantNames = new Map(participantList.map(item => [item.id, item.name]));
+    const participants = participantList.map(item => namedItem(item.name, item.role));
+    const messages = (node.messages || []).map((message, index) => messageRow(message, index, participantNames, node));
     const examples = steps.map(exampleBox).filter(box => box !== null);
     const data = (node.data || []).map(item => namedItem(`${item.name}: ${item.type}`, item.why));
     const breaks = (node.breaksIf || []).map(text => create('div', { class: 'item' }, text));
@@ -151,6 +189,8 @@ export function panel(node, nodePath, ctx)
 
         section('calledBy', callers),
         section('context', node.context),
+        section('participants', participants),
+        section('messages', messages),
         section('steps', steps.map((step, index) => stepRow(step, index, node))),
         section('examples', examples),
         section('data', data),

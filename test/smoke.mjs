@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import http from 'node:http';
 import os from 'node:os';
 import path from 'node:path';
+import vm from 'node:vm';
 import { execFile, execFileSync } from 'node:child_process';
 import { promisify } from 'node:util';
 import { fileURLToPath } from 'node:url';
@@ -13,7 +14,9 @@ import { validateProject } from '../skills/curious/scripts/validate.mjs';
 import { scan } from '../skills/curious/scripts/scan-assets.mjs';
 import { queryIndex } from '../skills/curious/scripts/query-index.mjs';
 import { exportMap } from '../skills/curious/scripts/export.mjs';
+import { exportHtml } from '../skills/curious/scripts/export-html.mjs';
 import { createServer } from '../skills/curious/scripts/serve.mjs';
+import { LANGUAGES } from '../skills/curious/assets/viewer/lang/index.mjs';
 
 const execFileAsync = promisify(execFile);
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -511,6 +514,280 @@ function testDemoExampleMap()
     assert.match(exported, /CraftingScreen\.OnCraftClick/);
 }
 
+function relativeLuminance(hex)
+{
+    const clean = hex.replace('#', '');
+    const channels = [0, 2, 4].map(offset =>
+    {
+        const normalized = parseInt(clean.slice(offset, offset + 2), 16) / 255;
+        return normalized <= 0.03928 ? normalized / 12.92 : ((normalized + 0.055) / 1.055) ** 2.4;
+    });
+    return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function contrastRatio(firstHex, secondHex)
+{
+    const lum1 = relativeLuminance(firstHex);
+    const lum2 = relativeLuminance(secondHex);
+    const lighter = Math.max(lum1, lum2);
+    const darker = Math.min(lum1, lum2);
+    return (lighter + 0.05) / (darker + 0.05);
+}
+
+function testThemeWcagContrastAndI18nParity()
+{
+    const css = fs.readFileSync(path.join(REPO, 'skills', 'curious', 'assets', 'viewer', 'styles.css'), 'utf8');
+    const themes = ['amethyst', 'graphite', 'indigo', 'dusk', 'paper'];
+    const textTokens = ['text', 'text-2', 'text-3', 'accent', 'focal', 'code', 'asset', 'warn'];
+
+    for (const theme of themes)
+    {
+        const pattern = new RegExp(`data-theme="${theme}"\\]\\s*\\{([^}]+)\\}`);
+        const match = css.match(pattern);
+        assert.ok(match, `styles.css must define theme "${theme}"`);
+
+        const tokens = {};
+        for (const tokenMatch of match[1].matchAll(/--([a-z0-9-]+):\s*(#[0-9a-fA-F]{6})/g))
+        {
+            tokens[tokenMatch[1]] = tokenMatch[2];
+        }
+
+        assert.ok(tokens.page && tokens.surface, `theme "${theme}" must define --page and --surface`);
+        for (const token of textTokens)
+        {
+            assert.ok(tokens[token], `theme "${theme}" must define --${token}`);
+            const onSurface = contrastRatio(tokens[token], tokens.surface);
+            const onPage = contrastRatio(tokens[token], tokens.page);
+            assert.ok(onSurface >= 4.5, `${theme} --${token} on --surface contrast ${onSurface.toFixed(2)} < 4.5`);
+            assert.ok(onPage >= 4.5, `${theme} --${token} on --page contrast ${onPage.toFixed(2)} < 4.5`);
+        }
+    }
+
+    const referenceKeys = Object.keys(LANGUAGES.en).sort();
+    for (const [code, dict] of Object.entries(LANGUAGES))
+    {
+        const keys = Object.keys(dict).sort();
+        assert.deepEqual(keys, referenceKeys, `language "${code}" must match en.mjs keys`);
+    }
+}
+
+async function testSequenceBudgetsAndHtmlExport()
+{
+    const fixture = fs.mkdtempSync(path.join(os.tmpdir(), 'curious-seq-'));
+    const server = createServer(fixture);
+    try
+    {
+        const sourceLines = [
+            'public class Bench',
+            '{',
+            '    public void Craft() {',
+            '        Inventory.HasAll();',
+            '        Inventory.Consume();',
+            '    }',
+            '}',
+        ];
+        fs.writeFileSync(path.join(fixture, 'Bench.cs'), `${sourceLines.join('\n')}\n`);
+
+        const seqDir = path.join(fixture, '.curious', 'seq-map');
+        fs.mkdirSync(seqDir, { recursive: true });
+        fs.writeFileSync(path.join(seqDir, 'node.json'), JSON.stringify({
+            id: 'seq-map',
+            name: 'Craft Sequence',
+            role: 'Shows call order between screen, bench, and inventory',
+            summary: 'Back-and-forth calls for crafting.',
+            kind: 'code',
+            level: 2,
+            view: 'sequence',
+            path: 'Bench.cs',
+            line: 3,
+            participants: [
+                { id: 'ui', name: 'CraftingScreen', role: 'Button click', focal: true },
+                { id: 'bench', name: 'Bench', role: 'Orchestrator' },
+                { id: 'inv', name: 'Inventory', role: 'Item store' },
+            ],
+            messages: [
+                { from: 'ui', to: 'bench', text: 'Craft()' },
+                { from: 'bench', to: 'inv', text: 'HasAll()', path: 'Bench.cs', line: 4, code: 'Inventory.HasAll();' },
+                { from: 'inv', to: 'bench', text: 'true', reply: true },
+                { from: 'bench', to: 'inv', text: 'Consume()', path: 'Bench.cs', line: 5, code: 'Inventory.Consume();' },
+            ],
+            scannedAt: '2026-12-20',
+        }, null, 2));
+
+        const validResult = validateProject(fixture);
+        assert.deepEqual(validResult.errors, [], 'valid sequence map must pass validation');
+        assert.deepEqual(validResult.warnings, [], 'clean sequence map must have zero budget warnings');
+
+        // Markdown export must include participants and messages.
+        const markdown = exportMap(fixture, 'seq-map');
+        assert.match(markdown, /`Bench` → `Inventory`: HasAll\(\)/);
+        assert.match(markdown, /`Inventory` ⇢ `Bench`: true/);
+
+        // Standalone HTML export must bundle snapshot, styles, and valid JS syntax with no raw ES imports.
+        const html = exportHtml(fixture, 'seq-map', { theme: 'paper' });
+        assert.match(html, /window\.__CURIOUS_SNAPSHOT__/);
+        assert.match(html, /data-theme="paper"/);
+        const scriptMatches = Array.from(html.matchAll(/<script>([\s\S]*?)<\/script>/g));
+        assert.equal(scriptMatches.length, 3, 'standalone HTML must contain snapshot, highlight.js, and module bundle');
+        const bundleCode = scriptMatches[2][1];
+        assert.doesNotMatch(bundleCode, /^import\s+/m, 'bundled viewer must not contain raw ES imports');
+        assert.doesNotMatch(bundleCode, /^export\s+/m, 'bundled viewer must not contain raw ES exports');
+        // Parse the bundle with Function constructor to verify syntactic validity without executing DOM code.
+        const parsed = new globalThis.Function(bundleCode);
+        assert.equal(typeof parsed, 'function');
+
+        // HTTP endpoint /api/export-html must return downloadable standalone HTML and reject invalid map names.
+        await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+        const { port } = server.address();
+        const response = await httpGet(`http://127.0.0.1:${port}/api/export-html?map=seq-map&theme=paper`);
+        assert.equal(response.status, 200);
+        assert.match(response.body, /window\.__CURIOUS_SNAPSHOT__/);
+
+        const badMapRes = await httpGet(`http://127.0.0.1:${port}/api/export-html?map=../outside`);
+        assert.equal(badMapRes.status, 400);
+
+        // Execute the generated viewer bundle in a minimal stubbed DOM to catch module-graph or init failures.
+        const snapshotCode = scriptMatches[0][1];
+        function noop()
+        {
+            // intentional no-op for DOM stub
+        }
+        function makeFakeElement()
+        {
+            return {
+                dataset: {},
+                style: { setProperty: noop },
+                classList: { add: noop, remove: noop, toggle: noop, contains: () => false },
+                textContent: '',
+                setAttribute: noop,
+                append: noop,
+                replaceChildren: noop,
+                addEventListener: noop,
+                querySelector: () => null,
+                querySelectorAll: () => [],
+                getBoundingClientRect: () => ({ x: 0, y: 0, width: 900, height: 600 }),
+            };
+        }
+        const fakeDocEl = makeFakeElement();
+        const fakeBody = makeFakeElement();
+        const sandbox = {
+            URLSearchParams: globalThis.URLSearchParams,
+            CustomEvent: class CustomEvent
+            {
+            },
+            setTimeout: () => 1,
+            clearTimeout: noop,
+            location: { hash: '', assign: noop },
+            history: {
+                replaceState(unusedState, unusedTitle, url)
+                {
+                    sandbox.location.hash = url;
+                },
+            },
+            localStorage: { getItem: () => null, setItem: noop },
+            navigator: { platform: '', clipboard: { writeText: () => Promise.resolve() } },
+            addEventListener: noop,
+            document: {
+                title: '',
+                documentElement: fakeDocEl,
+                body: fakeBody,
+                getElementById: () => makeFakeElement(),
+                createElement: () => makeFakeElement(),
+                createElementNS: () => makeFakeElement(),
+                createTextNode: () => ({}),
+                addEventListener: noop,
+            },
+            console,
+        };
+        sandbox.window = sandbox;
+        sandbox.globalThis = sandbox;
+        vm.runInNewContext(`${snapshotCode}\n${bundleCode}`, sandbox);
+        await new Promise(resolve => setTimeout(resolve, 25));
+        assert.equal(fakeDocEl.dataset.theme, 'paper', 'executed standalone bundle must apply embedded theme');
+        assert.equal(sandbox.location.hash, '#seq-map', 'executed standalone bundle must set initial map hash');
+
+        // Disjoint source intervals: two flow nodes on lines 1-2 and 24-25 must NOT bundle line 12 between them.
+        const longLines = Array.from({ length: 26 }, (unused, index) => `Line${index + 1}();`);
+        longLines[11] = 'SECRET_MIDDLE_LINE();';
+        fs.writeFileSync(path.join(fixture, 'Long.cs'), `${longLines.join('\n')}\n`);
+
+        const splitMap = path.join(fixture, '.curious', 'split-map');
+        fs.mkdirSync(path.join(splitMap, 'top'), { recursive: true });
+        fs.mkdirSync(path.join(splitMap, 'bottom'), { recursive: true });
+        fs.writeFileSync(path.join(splitMap, 'node.json'), JSON.stringify({
+            id: 'split-map', name: 'Split', role: 'Two flows', summary: 'Split', kind: 'code',
+            level: 2, view: 'stack', children: ['top', 'bottom'], language: 'ru', scannedAt: '2026-12-20',
+        }));
+        fs.writeFileSync(path.join(splitMap, 'top', 'node.json'), JSON.stringify({
+            id: 'top', name: 'Top', role: 'Top lines', summary: 'Top', kind: 'code', level: 2,
+            view: 'flow', path: 'Long.cs', codeRange: [1, 2], focal: true,
+            steps: [{ text: 'First', line: 1 }], scannedAt: '2026-12-20',
+        }));
+        fs.writeFileSync(path.join(splitMap, 'bottom', 'node.json'), JSON.stringify({
+            id: 'bottom', name: 'Bottom', role: 'Bottom lines', summary: 'Bottom', kind: 'code', level: 2,
+            view: 'flow', path: 'Long.cs', codeRange: [24, 25],
+            steps: [{ text: 'Late', line: 24 }], scannedAt: '2026-12-20',
+        }));
+
+        const splitVal = validateProject(fixture);
+        const topEntry = splitVal.index.find(entry => entry.p === 'split-map/top');
+        assert.equal(topEntry?.focal, true, 'index entry must propagate focal: true from node.json');
+
+        const splitHtml = exportHtml(fixture, 'split-map');
+        assert.match(splitHtml, /<html lang="ru">/, 'standalone HTML must reflect map language');
+        assert.match(splitHtml, /Line1\(\);/);
+        assert.match(splitHtml, /Line25\(\);/);
+        assert.doesNotMatch(splitHtml, /SECRET_MIDDLE_LINE/, 'disjoint flow ranges must not bundle middle lines');
+
+        // Complexity budget warnings: > 5 participants and > 2 focal participants trigger warnings (still 0 errors).
+        const noisyParticipants = Array.from({ length: 6 }, (unused, index) => ({
+            id: `part${index}`,
+            name: `Part${index}`,
+            focal: index < 3,
+        }));
+        fs.writeFileSync(path.join(seqDir, 'node.json'), JSON.stringify({
+            id: 'seq-map',
+            name: 'Crowded Sequence',
+            role: 'Too many lifelines',
+            summary: 'Tests budget warnings.',
+            kind: 'code',
+            level: 2,
+            view: 'sequence',
+            participants: noisyParticipants,
+            messages: [{ from: 'part0', to: 'part1', text: 'Ping()' }],
+            scannedAt: '2026-12-20',
+        }, null, 2));
+        const budgetResult = validateProject(fixture);
+        assert.equal(budgetResult.errors.length, 0);
+        assert.ok(budgetResult.warnings.some(warning => warning.msg.includes('6 participants')));
+        assert.ok(budgetResult.warnings.some(warning => warning.msg.includes('3 focal')));
+
+        // Invalid boolean types ("false") and unknown endpoint must fail validation.
+        fs.writeFileSync(path.join(seqDir, 'node.json'), JSON.stringify({
+            id: 'seq-map',
+            name: 'Broken Sequence',
+            role: 'Bad endpoint and types',
+            summary: 'Tests strict checks.',
+            kind: 'code',
+            level: 2,
+            view: 'sequence',
+            participants: [{ id: 'ui', name: 'UI', focal: 'false', kind: 'invalid' }],
+            messages: [{ from: 'ui', to: 'ghost', text: 'Call()', reply: 'false' }],
+            scannedAt: '2026-12-20',
+        }, null, 2));
+        const invalidResult = validateProject(fixture);
+        assert.ok(invalidResult.errors.some(error => error.msg.includes('participants')));
+        assert.ok(invalidResult.errors.some(error => error.msg.includes('reply must be a boolean')));
+        assert.ok(invalidResult.errors.some(error => error.msg.includes('focal must be a boolean')));
+        assert.ok(invalidResult.errors.some(error => error.msg.includes('kind must be one of')));
+    }
+    finally
+    {
+        server.close();
+        fs.rmSync(fixture, { recursive: true, force: true });
+    }
+}
+
 async function main()
 {
     testPathContainment();
@@ -518,6 +795,8 @@ async function main()
     testValidatorStrictness();
     testPackageVersionMaterialsAndBom();
     testDemoExampleMap();
+    testThemeWcagContrastAndI18nParity();
+    await testSequenceBudgetsAndHtmlExport();
     await testScannerQueryWatchAndStale();
     await testStalenessHashesPaginationAndExport();
     testInstallerManagedCopy();

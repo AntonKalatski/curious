@@ -6,9 +6,19 @@ import path from 'node:path';
 import { curiousDir, inside, readJson, isMain, projectRoot, readLines } from './lib.mjs';
 
 const KINDS = ['code', 'asset', 'package'];
-const VIEWS = ['flow', 'parts', 'events', 'states', 'stack'];
+const VIEWS = ['flow', 'parts', 'events', 'states', 'sequence', 'stack'];
 const LEVELS = [1, 2, 3];
 const SAFE_FOLDER_NAME = /^[\w.-]+$/;
+
+// Soft editorial complexity budgets: warnings guide the agent to split or group dense diagrams.
+const MAX_PARTS_NODES = 9;
+const MAX_PARTS_LINKS = 12;
+const MAX_FLOW_STEPS = 12;
+const MAX_STATES = 9;
+const MAX_TRANSITIONS = 14;
+const MAX_SEQUENCE_PARTICIPANTS = 5;
+const MAX_SEQUENCE_MESSAGES = 14;
+const MAX_FOCAL_PER_DIAGRAM = 2;
 
 function hasItems(list)
 {
@@ -182,6 +192,10 @@ class MapValidator
         this.expect(KINDS.includes(node.kind), nodePath, `kind must be one of: ${KINDS.join(', ')}`);
         this.expect(LEVELS.includes(node.level), nodePath, 'level must be 1, 2 or 3');
         this.expect(!node.view || VIEWS.includes(node.view), nodePath, `view must be one of: ${VIEWS.join(', ')}`);
+        if (node.focal != null)
+        {
+            this.expect(typeof node.focal === 'boolean', nodePath, 'focal must be a boolean');
+        }
 
         // Every diagram kind needs the data it draws.
         switch (node.view)
@@ -194,6 +208,10 @@ class MapValidator
                 break;
             case 'states':
                 this.expect(hasItems(node.states), nodePath, 'view states needs states');
+                break;
+            case 'sequence':
+                this.expect(hasItems(node.participants), nodePath, 'view sequence needs participants');
+                this.expect(hasItems(node.messages), nodePath, 'view sequence needs messages');
                 break;
             case 'parts':
             case 'stack':
@@ -366,6 +384,10 @@ class MapValidator
                 this.error(nodePath, `${label}: duplicate state name "${state.name}"`);
                 return;
             }
+            if (state.focal != null)
+            {
+                this.expect(typeof state.focal === 'boolean', nodePath, `${label}: focal must be a boolean`);
+            }
             stateNames.add(state.name);
         });
 
@@ -387,6 +409,121 @@ class MapValidator
         }
     }
 
+    checkSequence(nodePath, node)
+    {
+        const participants = this.readList(nodePath, 'participants', node.participants);
+        const participantIds = new Set();
+        participants.forEach((participant, index) =>
+        {
+            const label = `participant ${index + 1}`;
+            const isObject = Boolean(participant) && typeof participant === 'object';
+            const hasId = isObject && typeof participant.id === 'string';
+            const hasNonEmptyId = hasId && participant.id.trim() !== '';
+            const hasName = isObject && typeof participant.name === 'string';
+            const hasNonEmptyName = hasName && participant.name.trim() !== '';
+            if (!hasNonEmptyId || !hasNonEmptyName)
+            {
+                this.error(nodePath, `${label}: must be an object with non-empty id and name`);
+                return;
+            }
+            if (participantIds.has(participant.id))
+            {
+                this.error(nodePath, `${label}: duplicate participant id "${participant.id}"`);
+                return;
+            }
+            if (participant.focal != null)
+            {
+                this.expect(typeof participant.focal === 'boolean', nodePath, `${label}: focal must be a boolean`);
+            }
+            if (participant.kind != null)
+            {
+                this.expect(KINDS.includes(participant.kind), nodePath, `${label}: kind must be one of: ${KINDS.join(', ')}`);
+            }
+            participantIds.add(participant.id);
+        });
+
+        const messages = this.readList(nodePath, 'messages', node.messages);
+        messages.forEach((message, index) =>
+        {
+            const label = `message ${index + 1}`;
+            if (!message || typeof message !== 'object')
+            {
+                this.error(nodePath, `${label}: must be an object`);
+                return;
+            }
+            const hasText = typeof message.text === 'string' && message.text.trim() !== '';
+            this.expect(hasText, nodePath, `${label}: missing text`);
+            if (message.reply != null)
+            {
+                this.expect(typeof message.reply === 'boolean', nodePath, `${label}: reply must be a boolean`);
+            }
+            const hasKnownEndpoints = participantIds.has(message.from) && participantIds.has(message.to);
+            this.expect(hasKnownEndpoints, nodePath, `${label}: from/to must match ids in participants`);
+            this.checkLocation(nodePath, label, message.path || node.path, message.line, message.code);
+        });
+    }
+
+    /** Soft complexity limits keep diagrams scannable without rejecting valid maps. */
+    checkComplexityBudget(nodePath, node, children)
+    {
+        if (node.view === 'parts')
+        {
+            if (children.length > MAX_PARTS_NODES)
+            {
+                this.warn(nodePath, `parts has ${children.length} children (target <= ${MAX_PARTS_NODES}); consider grouping or splitting`);
+            }
+            const linkCount = Array.isArray(node.links) ? node.links.length : 0;
+            if (linkCount > MAX_PARTS_LINKS)
+            {
+                this.warn(nodePath, `parts has ${linkCount} links (target <= ${MAX_PARTS_LINKS}); keep only the strongest dependencies`);
+            }
+        }
+        if (node.view === 'flow')
+        {
+            const stepCount = Array.isArray(node.steps) ? node.steps.length : 0;
+            if (stepCount > MAX_FLOW_STEPS)
+            {
+                this.warn(nodePath, `flow has ${stepCount} steps (target <= ${MAX_FLOW_STEPS}); consider splitting into child flows`);
+            }
+        }
+        if (node.view === 'states')
+        {
+            const stateList = Array.isArray(node.states) ? node.states : [];
+            const transCount = Array.isArray(node.transitions) ? node.transitions.length : 0;
+            if (stateList.length > MAX_STATES)
+            {
+                this.warn(nodePath, `states has ${stateList.length} states (target <= ${MAX_STATES}); consider grouping sub-states`);
+            }
+            if (transCount > MAX_TRANSITIONS)
+            {
+                this.warn(nodePath, `states has ${transCount} transitions (target <= ${MAX_TRANSITIONS})`);
+            }
+            const focalCount = stateList.filter(state => Boolean(state?.focal)).length;
+            if (focalCount > MAX_FOCAL_PER_DIAGRAM)
+            {
+                this.warn(nodePath, `states marks ${focalCount} focal states (target <= ${MAX_FOCAL_PER_DIAGRAM})`);
+            }
+        }
+        if (node.view === 'sequence')
+        {
+            const partList = Array.isArray(node.participants) ? node.participants : [];
+            const msgCount = Array.isArray(node.messages) ? node.messages.length : 0;
+            if (partList.length > MAX_SEQUENCE_PARTICIPANTS)
+            {
+                this.warn(nodePath, `sequence has ${partList.length} participants (target <= ${MAX_SEQUENCE_PARTICIPANTS})`);
+            }
+            if (msgCount > MAX_SEQUENCE_MESSAGES)
+            {
+                this.warn(nodePath, `sequence has ${msgCount} messages (target <= ${MAX_SEQUENCE_MESSAGES}); consider splitting`);
+            }
+            const focalCount = partList.filter(part => Boolean(part?.focal)).length;
+            if (focalCount > MAX_FOCAL_PER_DIAGRAM)
+            {
+                this.warn(nodePath, `sequence marks ${focalCount} focal participants (target <= ${MAX_FOCAL_PER_DIAGRAM})`);
+            }
+        }
+    }
+
     /** Collects every project file referenced by a node so staleness checks cover callers, steps, events and assets. */
     collectFiles(node)
     {
@@ -405,6 +542,7 @@ class MapValidator
             node.calledBy,
             node.assets,
             node.transitions,
+            node.messages,
             node.events?.publishers,
             node.events?.listeners,
         ];
@@ -459,6 +597,8 @@ class MapValidator
             this.checkAssets(nodePath, node);
             this.checkEvents(nodePath, node);
             this.checkTransitions(nodePath, node);
+            this.checkSequence(nodePath, node);
+            this.checkComplexityBudget(nodePath, node, children);
         }
 
         const files = this.collectFiles(node);
@@ -487,6 +627,7 @@ class MapValidator
             scannedAt: node.scannedAt,
             ref: node.ref,
             closed: node.closed,
+            focal: node.focal || undefined,
             group: node.group,
             facts: node.facts,
             children,
@@ -557,6 +698,33 @@ class MapValidator
         }
     }
 
+    /** Warns when a parts diagram marks more than 2 child cards as focal. */
+    checkFocalBudgets()
+    {
+        const byPath = new Map(this.index.map(entry => [entry.p, entry]));
+        for (const entry of this.index)
+        {
+            if (entry.view !== 'parts')
+            {
+                continue;
+            }
+            let focalCount = 0;
+            for (const childId of entry.children || [])
+            {
+                const child = byPath.get(`${entry.p}/${childId}`);
+                const resolved = child?.ref ? byPath.get(child.ref) : child;
+                if (resolved?.focal)
+                {
+                    focalCount++;
+                }
+            }
+            if (focalCount > MAX_FOCAL_PER_DIAGRAM)
+            {
+                this.warn(entry.p, `parts marks ${focalCount} focal children (target <= ${MAX_FOCAL_PER_DIAGRAM})`);
+            }
+        }
+    }
+
     /** A map is a folder of .curious that holds a node.json. */
     run()
     {
@@ -574,6 +742,7 @@ class MapValidator
             }
         }
         this.checkCycles();
+        this.checkFocalBudgets();
     }
 }
 
